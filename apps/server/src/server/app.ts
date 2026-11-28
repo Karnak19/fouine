@@ -32,7 +32,14 @@ function pathname(url: string): string {
 
 // ponytail: SPA fallback heuristic — last path segment with a dot looks like a
 // file (asset), so let it 404 normally; everything else is a client route.
-function isAssetPath(p: string): boolean {
+//
+// Except under /repos/: those segments are GitHub owner/repo names, which can
+// contain any dot (`vercel/next.js`, `foo/arkheronbuilds.com`, #191), so no
+// extension list can tell them apart from files. Nothing under /repos/ is ever
+// a file in either mode (dev bundles live under /_bun/, prod under /assets/),
+// so that prefix is always a client route. Missing assets elsewhere still 404.
+export function isAssetPath(p: string): boolean {
+  if (p.startsWith("/repos/")) return false;
   const seg = p.slice(p.lastIndexOf("/") + 1);
   return seg.includes(".");
 }
