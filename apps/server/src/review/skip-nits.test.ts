@@ -276,14 +276,14 @@ test("pipeline: a refusal replies, reacts confused and posts no approval", async
   expect(nitDismissals.byRepoPR.all({ $repo: full, $pr: 2 })).toEqual([]);
 });
 
-function optIntoAutoMerge(full: string) {
+function optIntoAutoMerge(full: string, autoMerge: 0 | 1 = 1) {
   repos.update.run({
     $full_name: full,
     $prompt: null,
     $model: null,
     $enabled: 1,
     $deny_test_commands: null,
-    $auto_merge: 1,
+    $auto_merge: autoMerge,
     $merge_method: null, $refine_enabled: null, $refine_prompt: null, $implement_enabled: null, $implement_label: null, $implement_prompt: null, $refine_model: null, $implement_model: null, $auto_ready: null
   });
 }
@@ -324,7 +324,8 @@ test("pipeline: does not arm a draft PR, or a repo without auto-merge", async ()
   expect(mergeArms.get.get({ $repo: draft, $pr: 5 })).toBeNull();
 
   const off = "acme/skip-no-auto-merge";
-  seed(off, 6, "nit"); // seeded repos are disabled, auto_merge inherits (off)
+  seed(off, 6, "nit");
+  optIntoAutoMerge(off, 0); // enabled, so only the auto-merge check can refuse the arm
   const b = fakeLayer({});
   await Effect.runPromise(
     skipNitsPipeline({ repoFullName: off, prNumber: 6, installationId: 1, commenter: "alice" }, () => false).pipe(

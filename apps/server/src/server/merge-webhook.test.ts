@@ -287,19 +287,6 @@ test("re-evaluation events never call evaluateArm for a repo that hasn't opted i
 // The pull_request webhook can be lost (fouine redeploying when the PR opened).
 // `/fouine` then has to arm, or the review's approval never leads to a merge.
 
-function setRepo(full: string, opts: { enabled: number; autoMerge: number }) {
-  repos.upsert.run({ $full_name: full, $installation_id: 1, $prompt: null, $model: null });
-  repos.update.run({
-    $full_name: full,
-    $prompt: null,
-    $model: null,
-    $enabled: opts.enabled,
-    $deny_test_commands: null,
-    $auto_merge: opts.autoMerge,
-    $merge_method: null, $refine_enabled: null, $refine_prompt: null, $implement_enabled: null, $implement_label: null, $implement_prompt: null, $refine_model: null, $implement_model: null, $auto_ready: null
-  });
-}
-
 function fouineComment(full: string, number: number, body = "/fouine") {
   return {
     action: "created",
@@ -312,7 +299,7 @@ function fouineComment(full: string, number: number, body = "/fouine") {
 
 test("/fouine on an auto-merge repo arms the PR on its current head sha", async () => {
   const full = "acme/command-arms";
-  setRepo(full, { enabled: 1, autoMerge: 1 });
+  enableAutoMerge(full);
   fetchedPR = { headSha: "sha-live", draft: false };
 
   await dispatch("issue_comment", fouineComment(full, 40));
@@ -327,7 +314,7 @@ test("/fouine on an auto-merge repo arms the PR on its current head sha", async 
 
 test("/fouine does not arm when auto-merge is off", async () => {
   const full = "acme/command-auto-merge-off";
-  setRepo(full, { enabled: 1, autoMerge: 0 });
+  disableAutoMerge(full);
 
   await dispatch("issue_comment", fouineComment(full, 41));
 
@@ -337,7 +324,7 @@ test("/fouine does not arm when auto-merge is off", async () => {
 
 test("/fouine does not arm when the repo is disabled", async () => {
   const full = "acme/command-repo-disabled";
-  setRepo(full, { enabled: 0, autoMerge: 1 });
+  repos.upsert.run({ $full_name: full, $installation_id: 1, $prompt: null, $model: null }); // upsert leaves enabled = 0
 
   await dispatch("issue_comment", fouineComment(full, 42));
 
@@ -347,7 +334,7 @@ test("/fouine does not arm when the repo is disabled", async () => {
 
 test("/fouine does not arm a draft PR", async () => {
   const full = "acme/command-draft";
-  setRepo(full, { enabled: 1, autoMerge: 1 });
+  enableAutoMerge(full);
   fetchedPR = { headSha: "sha-draft", draft: true };
 
   await dispatch("issue_comment", fouineComment(full, 43));
