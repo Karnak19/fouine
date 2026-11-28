@@ -132,9 +132,8 @@ It doesn't let a bot-opened PR merge on fouine's approval alone. That still need
    blocking fixes, never in a push of their own. Once fouine has approved your head
    commit, stop pushing: a push throws the approval away and starts a full review, and
    a nit isn't worth that. Every nit you don't fix gets a reply saying why you're
-   leaving it. A nit with a reply is a decision. A nit left without a word piles up
-   unseen, and fouine can't learn from it. `/fouine skip nits` is for the PR author, so
-   only type it when you are acting as the author and the human has agreed to skip.
+   leaving it. `/fouine skip nits` is for the PR author, so only type it when you are
+   acting as the author and the human has agreed to skip.
 5. **Answer each `question`** in its own thread.
 6. **Push the fixes as new commits.** The push starts a new review by itself, so
    **don't also type `/fouine`**, which would start a second one. If a push doesn't
