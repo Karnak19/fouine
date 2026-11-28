@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { Effect, Layer } from "effect";
-import { findings, nitDismissals, repos, reviews, type FindingRow } from "~/db";
+import { findings, mergeArms, nitDismissals, repos, reviews, type FindingRow } from "~/db";
 import { GitHubService } from "~/effect/github";
 import {
   decideSkipNits,
@@ -143,7 +143,15 @@ test("approval body names the author and lists skipped findings, bounded", () =>
 
 // ─── pipeline, against a fake GitHubService ────────────────────────────────
 
-function fakeLayer(opts: { author?: string; state?: string; commit?: string }) {
+function fakeLayer(opts: {
+  author?: string;
+  state?: string;
+  commit?: string;
+  draft?: boolean;
+  // Called at the moment fouine posts its approval, to observe what was
+  // already true then (the arm, for #194's ordering).
+  onApprove?: () => void;
+}) {
   const calls = { approvals: [] as { commitId: string; body: string }[], comments: [] as string[] };
   const gh = Layer.succeed(GitHubService, {
     installationClient: () => Effect.succeed({} as never),
@@ -152,7 +160,7 @@ function fakeLayer(opts: { author?: string; state?: string; commit?: string }) {
       Effect.succeed({
         headSha: HEAD,
         baseRef: "main",
-        draft: false,
+        draft: opts.draft ?? false,
         mergeable: true,
         merged: false,
         author: opts.author ?? "alice",
@@ -183,6 +191,7 @@ function fakeLayer(opts: { author?: string; state?: string; commit?: string }) {
       ]),
     approvePull: (_o: unknown, _ow: unknown, _r: unknown, _pr: unknown, commitId: string, body: string) =>
       Effect.sync(() => {
+        opts.onApprove?.();
         calls.approvals.push({ commitId, body });
         return 555;
       }),
@@ -265,6 +274,65 @@ test("pipeline: a refusal replies, reacts confused and posts no approval", async
   expect(calls.comments).toHaveLength(1);
   expect(calls.comments[0]).toContain("blocking");
   expect(nitDismissals.byRepoPR.all({ $repo: full, $pr: 2 })).toEqual([]);
+});
+
+function optIntoAutoMerge(full: string) {
+  repos.update.run({
+    $full_name: full,
+    $prompt: null,
+    $model: null,
+    $enabled: 1,
+    $deny_test_commands: null,
+    $auto_merge: 1,
+    $merge_method: null, $refine_enabled: null, $refine_prompt: null, $implement_enabled: null, $implement_label: null, $implement_prompt: null, $refine_model: null, $implement_model: null, $auto_ready: null
+  });
+}
+
+// #194: the approval fires pull_request_review, which only evaluates an armed
+// PR — so the arm has to exist before the approval is posted, not after.
+test("pipeline: arms an auto-merge PR on the head before approving", async () => {
+  const full = "acme/skip-arms";
+  seed(full, 4, "nit");
+  optIntoAutoMerge(full);
+  let armAtApproval: string | undefined;
+  const { gh, calls } = fakeLayer({
+    onApprove: () => {
+      armAtApproval = mergeArms.get.get({ $repo: full, $pr: 4 })?.head_sha;
+    },
+  });
+  const reaction = await Effect.runPromise(
+    skipNitsPipeline({ repoFullName: full, prNumber: 4, installationId: 1, commenter: "alice" }, () => false).pipe(
+      Effect.provide(gh),
+    ),
+  );
+  expect(reaction).toBe("+1");
+  expect(calls.approvals).toHaveLength(1);
+  expect(armAtApproval).toBe(HEAD);
+});
+
+test("pipeline: does not arm a draft PR, or a repo without auto-merge", async () => {
+  const draft = "acme/skip-draft";
+  seed(draft, 5, "nit");
+  optIntoAutoMerge(draft);
+  const a = fakeLayer({ draft: true });
+  await Effect.runPromise(
+    skipNitsPipeline({ repoFullName: draft, prNumber: 5, installationId: 1, commenter: "alice" }, () => false).pipe(
+      Effect.provide(a.gh),
+    ),
+  );
+  expect(a.calls.approvals).toHaveLength(1);
+  expect(mergeArms.get.get({ $repo: draft, $pr: 5 })).toBeNull();
+
+  const off = "acme/skip-no-auto-merge";
+  seed(off, 6, "nit"); // seeded repos are disabled, auto_merge inherits (off)
+  const b = fakeLayer({});
+  await Effect.runPromise(
+    skipNitsPipeline({ repoFullName: off, prNumber: 6, installationId: 1, commenter: "alice" }, () => false).pipe(
+      Effect.provide(b.gh),
+    ),
+  );
+  expect(b.calls.approvals).toHaveLength(1);
+  expect(mergeArms.get.get({ $repo: off, $pr: 6 })).toBeNull();
 });
 
 test("pipeline: already approved by fouine reacts only", async () => {

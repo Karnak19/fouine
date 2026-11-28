@@ -32,7 +32,30 @@ const fakeOctokit = {
 };
 const actualGithub = await import("~/github");
 const getInstallationOctokit = mock(async () => fakeOctokit as never);
-mock.module("~/github", () => ({ ...actualGithub, getInstallationOctokit }));
+// What `/fouine` fetches for the PR. Each test sets the head/draft it wants;
+// the shape is fetchPRInfo's, so the webhook arms off exactly what it reads.
+let fetchedPR = { headSha: "sha-current", draft: false };
+const fetchPRInfo = mock(
+  async (_o: unknown, installationId: number, repoFullName: string, number: number) =>
+    ({
+      installationId,
+      repoFullName,
+      number,
+      title: "t",
+      body: "",
+      headRef: "feature",
+      baseRef: "main",
+      baseSha: "base",
+      ...fetchedPR,
+    }) as never,
+);
+mock.module("~/github", () => ({ ...actualGithub, getInstallationOctokit, fetchPRInfo }));
+
+// `/fouine` queues a real review otherwise — stub it, these tests only look at
+// the arm. Spread the real module for the same process-wide reason as above.
+const actualReview = await import("~/review");
+const runReviewForPR = mock(async () => {});
+mock.module("~/review", () => ({ ...actualReview, runReviewForPR }));
 
 const { verifyAndDispatch, matchTrigger, isStopCommand } = await import("~/server/webhook");
 
@@ -40,6 +63,8 @@ beforeEach(() => {
   evaluateArm.mockClear();
   createComment.mockClear();
   getInstallationOctokit.mockClear();
+  runReviewForPR.mockClear();
+  fetchedPR = { headSha: "sha-current", draft: false };
 });
 
 function enableAutoMerge(full: string) {
@@ -256,4 +281,76 @@ test("re-evaluation events never call evaluateArm for a repo that hasn't opted i
   await dispatch("status", { repository: { full_name: full }, sha: "sha" });
 
   expect(evaluateArm).not.toHaveBeenCalledWith(full, 30);
+});
+
+// ─── `/fouine` arms too (#194) ──────────────────────────────────────────────
+// The pull_request webhook can be lost (fouine redeploying when the PR opened).
+// `/fouine` then has to arm, or the review's approval never leads to a merge.
+
+function setRepo(full: string, opts: { enabled: number; autoMerge: number }) {
+  repos.upsert.run({ $full_name: full, $installation_id: 1, $prompt: null, $model: null });
+  repos.update.run({
+    $full_name: full,
+    $prompt: null,
+    $model: null,
+    $enabled: opts.enabled,
+    $deny_test_commands: null,
+    $auto_merge: opts.autoMerge,
+    $merge_method: null, $refine_enabled: null, $refine_prompt: null, $implement_enabled: null, $implement_label: null, $implement_prompt: null, $refine_model: null, $implement_model: null, $auto_ready: null
+  });
+}
+
+function fouineComment(full: string, number: number, body = "/fouine") {
+  return {
+    action: "created",
+    installation: { id: 1 },
+    repository: { full_name: full },
+    comment: { id: 7, body, user: { login: "alice" } },
+    issue: { number, title: "t", pull_request: {} },
+  };
+}
+
+test("/fouine on an auto-merge repo arms the PR on its current head sha", async () => {
+  const full = "acme/command-arms";
+  setRepo(full, { enabled: 1, autoMerge: 1 });
+  fetchedPR = { headSha: "sha-live", draft: false };
+
+  await dispatch("issue_comment", fouineComment(full, 40));
+
+  const arm = mergeArms.get.get({ $repo: full, $pr: 40 });
+  expect(arm?.head_sha).toBe("sha-live");
+  expect(arm?.armed_by).toBe("fouine");
+  expect(runReviewForPR).toHaveBeenCalledTimes(1);
+  // Arming never evaluates: the review's approval does that.
+  expect(evaluateArm).not.toHaveBeenCalled();
+});
+
+test("/fouine does not arm when auto-merge is off", async () => {
+  const full = "acme/command-auto-merge-off";
+  setRepo(full, { enabled: 1, autoMerge: 0 });
+
+  await dispatch("issue_comment", fouineComment(full, 41));
+
+  expect(mergeArms.get.get({ $repo: full, $pr: 41 })).toBeNull();
+  expect(runReviewForPR).toHaveBeenCalledTimes(1);
+});
+
+test("/fouine does not arm when the repo is disabled", async () => {
+  const full = "acme/command-repo-disabled";
+  setRepo(full, { enabled: 0, autoMerge: 1 });
+
+  await dispatch("issue_comment", fouineComment(full, 42));
+
+  expect(mergeArms.get.get({ $repo: full, $pr: 42 })).toBeNull();
+  expect(runReviewForPR).not.toHaveBeenCalled();
+});
+
+test("/fouine does not arm a draft PR", async () => {
+  const full = "acme/command-draft";
+  setRepo(full, { enabled: 1, autoMerge: 1 });
+  fetchedPR = { headSha: "sha-draft", draft: true };
+
+  await dispatch("issue_comment", fouineComment(full, 43));
+
+  expect(mergeArms.get.get({ $repo: full, $pr: 43 })).toBeNull();
 });
