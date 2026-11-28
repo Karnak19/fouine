@@ -128,16 +128,20 @@ It doesn't let a bot-opened PR merge on fouine's approval alone. That still need
    code alone.
 3. **Fix every `blocking` finding.** If a finding names a whole kind of bug, look for
    the rest of it in your diff too.
-4. **Decide on nits.** Fix the cheap ones. For the rest, reply with why you're leaving
-   them. `/fouine skip nits` is for the PR author, so only type it when you are acting
-   as the author and the human has agreed to skip.
+4. **Decide on nits, in the same round.** Fix the cheap ones in the same push as the
+   blocking fixes, never in a push of their own. Once fouine has approved your head
+   commit, stop pushing: a push throws the approval away and starts a full review, and
+   a nit isn't worth that. Every nit you don't fix gets a reply saying why you're
+   leaving it. A nit with a reply is a decision. A nit left without a word piles up
+   unseen, and fouine can't learn from it. `/fouine skip nits` is for the PR author, so
+   only type it when you are acting as the author and the human has agreed to skip.
 5. **Answer each `question`** in its own thread.
 6. **Push the fixes as new commits.** The push starts a new review by itself, so
    **don't also type `/fouine`**, which would start a second one. If a push doesn't
    change the diff (a plain rebase), fouine skips it and closes its check without a new
    review. That's the one time a manual `/fouine` makes sense.
-7. **Reply to each thread you handled** (one line + commit SHA), then post one summary
-   comment. This is what the footer asks for.
+7. **Reply to every thread, fixed or not** (one line + commit SHA, or why you left
+   it), then post one summary comment. This is what the footer asks for.
 
 Replies are how fouine learns. On the next review it reads its earlier findings and your
 replies, and it won't bring back something you explained as intended. A background job
