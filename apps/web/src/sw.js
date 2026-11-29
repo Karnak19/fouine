@@ -4,7 +4,10 @@
 // ponytail: hand-rolled instead of vite-plugin-pwa — a few lines beat a new dep +
 // Workbox, and runtime caching needs no knowledge of hashed filenames.
 
-const CACHE = "fouine-v1";
+// Bump on any caching-strategy change: activate drops every other cache, which
+// is how browsers shed entries stored under the old rules. v2 (#192): v1 served
+// /api/* stale-while-revalidate, so pages showed the previous visit's JSON.
+const CACHE = "fouine-v2";
 
 // Take over open clients as soon as a new SW activates, and drop old caches.
 // Precache the app shell so the dashboard opens offline from the first visit.
@@ -22,16 +25,39 @@ self.addEventListener("activate", (e) => {
   );
 });
 
-async function staleWhileRevalidate(req) {
+// Cache writes go through e.waitUntil: respondWith settles as soon as the
+// response is returned, and the browser may stop the worker before an
+// un-awaited cache.put lands, losing the offline copy.
+async function staleWhileRevalidate(e, req) {
   const cache = await caches.open(CACHE);
   const cached = await cache.match(req);
   const network = fetch(req)
-    .then((res) => {
-      if (res.ok) cache.put(req, res.clone());
+    .then(async (res) => {
+      if (res.ok) await cache.put(req, res.clone());
       return res;
     })
     .catch(() => cached);
+  // Registered now, while respondWith is still pending: when the cached copy
+  // answers first, the refresh finishes after respondWith has settled, and
+  // waitUntil can no longer be called by then.
+  e.waitUntil(network);
   return cached || network;
+}
+
+// Network-first: always the live answer, and a copy kept for when there is no
+// network. Only a failed fetch (offline) falls back to the cache; an error
+// status from the server is passed through, never swapped for an older copy.
+async function networkFirst(e, req) {
+  const cache = await caches.open(CACHE);
+  try {
+    const res = await fetch(req);
+    if (res.ok) e.waitUntil(cache.put(req, res.clone()));
+    return res;
+  } catch (err) {
+    const cached = await cache.match(req);
+    if (cached) return cached;
+    throw err;
+  }
 }
 
 self.addEventListener("fetch", (e) => {
@@ -46,7 +72,7 @@ self.addEventListener("fetch", (e) => {
     e.respondWith(
       fetch(request)
         .then((res) => {
-          if (res.ok) caches.open(CACHE).then((c) => c.put("/", res.clone()));
+          if (res.ok) e.waitUntil(caches.open(CACHE).then((c) => c.put("/", res.clone())));
           return res;
         })
         .catch(() => caches.match("/")),
@@ -54,6 +80,19 @@ self.addEventListener("fetch", (e) => {
     return;
   }
 
-  // API + assets: stale-while-revalidate so past reviews stay readable offline.
-  e.respondWith(staleWhileRevalidate(request));
+  // Streams are never ours to answer: the /api/events SSE connection stays open
+  // for the page's lifetime and caching it would be meaningless. EventSource
+  // always sends Accept: text/event-stream, so that one check covers it.
+  // Returning without respondWith lets the browser handle it as if there were no SW.
+  if ((request.headers.get("accept") || "").includes("text/event-stream")) return;
+
+  // API: network-first so pages always show current data; the cached copy only
+  // answers offline, which keeps past reviews readable without a connection.
+  if (url.pathname.startsWith("/api/")) {
+    e.respondWith(networkFirst(e, request));
+    return;
+  }
+
+  // Assets: hashed filenames never change content, so stale-while-revalidate is safe.
+  e.respondWith(staleWhileRevalidate(e, request));
 });

@@ -167,6 +167,17 @@ export async function createServer() {
       // every client route 404s on reload. Serve the shell from here instead.
       // "/" is left to the static plugin, which already serves index.html.
       if (request.method === "GET") {
+        // The service worker must never be cached (#192): the static plugin's
+        // day-long max-age (and Cloudflare's edge copy) would keep browsers on
+        // an old sw.js, and its old caching rules, for up to a day.
+        if (p === "/sw.js") {
+          return new Response(Bun.file(`${assetsDir}/sw.js`), {
+            headers: {
+              "content-type": "text/javascript; charset=utf-8",
+              "cache-control": "no-cache",
+            },
+          });
+        }
         if (
           p !== "/" &&
           !p.startsWith("/api") &&
