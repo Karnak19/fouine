@@ -1,6 +1,6 @@
 # REST API
 
-All dashboard endpoints are prefixed with `/api`. Four endpoints live outside that prefix: `/health`, `/webhook/github`, `/webhook/channels/{slack|discord}` and `/internal/reviews/:id/findings`. The OAuth discovery paths under `/.well-known/` are outside it too.
+All dashboard endpoints are prefixed with `/api`. Five endpoints live outside that prefix: `/health`, `/public/stats`, `/webhook/github`, `/webhook/channels/{slack|discord}` and `/internal/reviews/:id/findings`. The OAuth discovery paths under `/.well-known/` are outside it too.
 
 ## Authentication
 
@@ -258,6 +258,44 @@ Accepts the filter params above. `200 →`
 `allModels` is deliberately unfiltered: it lists every model ever recorded so a filter dropdown never loses its own options.
 
 Every aggregate here excludes `skipped` reviews. `latency` is computed over `completed` reviews only.
+
+### Public stats
+
+```
+GET /public/stats
+```
+
+Public and read-only: no session, even with OAuth on, because it lives outside `/api`. Made for showing fouine's totals on another site. Sent with `Cache-Control: public, max-age=3600` and `Access-Control-Allow-Origin: *`. `200 →`
+
+| Key | Type |
+|---|---|
+| `prsReviewed` | number — distinct pull requests with at least one `completed` review |
+| `repos` | number — distinct repos among those pull requests |
+| `reviews` | number — `completed` review runs |
+| `findings` | number — inline findings posted by those runs |
+| `findingsBySeverity` | `{ [severity: string]: number }` — `findings` split by tag (`blocking`, `nit`, `question`) |
+| `updatedAt` | string — ISO date the numbers were read |
+
+```json
+{
+  "prsReviewed": 728,
+  "repos": 21,
+  "reviews": 2900,
+  "findings": 6100,
+  "findingsBySeverity": { "nit": 3900, "blocking": 1500, "question": 700 },
+  "updatedAt": "2026-11-29T19:00:00.000Z"
+}
+```
+
+(Illustrative values.)
+
+Every number describes the same set of review runs: `completed`, on a real PR, and not written by an agent. Refiner, implementer and improver runs are left out (trigger `refine`, `implement` or `improve`; the improver also uses PR number `0`).
+
+A review row is one run, and a single PR gets many (re-pushes, retries, `/fouine` commands), so `prsReviewed` counts each repo + PR pair once while `reviews` counts the runs. `reviews` is lower than the dashboard's review count, which only drops `skipped` rows and so includes failed and in-flight runs and the agents' runs.
+
+`findings` counts inline findings, the comments pinned to a line of the diff. The review summary and plain PR comments aren't counted. Findings are never deduplicated or removed, and a `/fouine skip nits` dismissal leaves them in place, so this is everything that was posted. `findings` always equals the sum of `findingsBySeverity`.
+
+Nothing else is returned: no repo names, PR titles, costs, tokens or models.
 
 ### Chart panels
 

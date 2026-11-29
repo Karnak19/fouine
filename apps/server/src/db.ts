@@ -344,6 +344,17 @@ export const repos = {
   list: db.prepare<RepoRow, []>("SELECT * FROM repos ORDER BY created_at DESC"),
 };
 
+// The review runs behind GET /public/stats: completed PR reviews, without the
+// agents that share this table. The improver is stored with pr_number = 0 and
+// trigger 'improve'; the refiner and implementer carry the *issue* number with
+// trigger 'refine'/'implement'. Same exclusion as reviewedPRsSince. Legacy rows
+// with a null trigger predate the agents, so they are reviews and stay in.
+// One fragment so every public number describes the same population. Column
+// names are qualified because the findings queries join on reviews.
+const PUBLIC_REVIEW_RUN = `reviews.status = 'completed'
+  AND reviews.pr_number > 0
+  AND (reviews.trigger IS NULL OR reviews.trigger NOT IN ('improve', 'refine', 'implement'))`;
+
 export const reviews = {
   insert: db.prepare<
     ReviewRow,
@@ -619,6 +630,24 @@ export const reviews = {
      ORDER BY last DESC
      LIMIT 20`,
   ),
+  // Public numbers behind GET /public/stats (the portfolio badge), over the
+  // PUBLIC_REVIEW_RUN population. All-time totals, unfiltered by design, and
+  // counts only — never names, titles or costs.
+  // A reviews row is one *run*, not one PR — re-pushes, retries and /fouine
+  // commands each add a row — so prs_reviewed counts DISTINCT (repo, PR)
+  // pairs: a PR counts once it has at least one completed run.
+  publicStats: db.prepare<{ prs_reviewed: number; repos: number }, []>(
+    `SELECT COUNT(*) AS prs_reviewed,
+            COUNT(DISTINCT repo_full_name) AS repos
+     FROM (SELECT DISTINCT repo_full_name, pr_number
+           FROM reviews
+           WHERE ${PUBLIC_REVIEW_RUN})`,
+  ),
+  // The runs themselves. Lower than the dashboard's review count, which keeps
+  // failed and in-flight runs and the agents' rows (it only drops skips).
+  publicRuns: db.prepare<{ count: number }, []>(
+    `SELECT COUNT(*) AS count FROM reviews WHERE ${PUBLIC_REVIEW_RUN}`,
+  ),
   // The most expensive reviews. A skip costs nothing, but exclude it explicitly
   // rather than leaning on `cost IS NOT NULL` staying that way.
   topCost: db.prepare<TopCostRow, StatsFilter>(
@@ -729,6 +758,23 @@ export const findings = {
     `SELECT * FROM findings
      WHERE repo_full_name = $repo AND github_review_id = $github_review_id
      ORDER BY id`,
+  ),
+  // Issues fouine raised, for GET /public/stats, by severity. One inline
+  // finding = one comment pinned to a line of the diff. Summary rows (the
+  // review body) and plain PR comments are not issues and are left out — the
+  // same inline-only rule as bySeverity below. The route sums these buckets for
+  // its `findings` total. Rows are never deleted or deduplicated (a
+  // `/fouine skip nits` dismissal lives in nit_dismissals and leaves the
+  // finding alone), so this is everything that was posted. Scoped to the same
+  // review runs as the other public numbers through review_id.
+  publicBySeverity: db.prepare<SeverityStatsRow, []>(
+    `SELECT findings.severity AS severity, COUNT(*) AS count
+     FROM findings
+     JOIN reviews ON findings.review_id = reviews.id
+     WHERE findings.kind = 'inline' AND findings.severity IS NOT NULL
+       AND ${PUBLIC_REVIEW_RUN}
+     GROUP BY findings.severity
+     ORDER BY count DESC`,
   ),
   // Severity mix across all inline findings, for the dashboard.
   // All three guards read from the joined review, not from the finding's own
