@@ -271,9 +271,31 @@ Public and read-only: no session, even with OAuth on, because it lives outside `
 |---|---|
 | `prsReviewed` | number — distinct pull requests with at least one `completed` review |
 | `repos` | number — distinct repos among those pull requests |
+| `reviews` | number — `completed` review runs |
+| `findings` | number — inline findings posted by those runs |
+| `findingsBySeverity` | `{ [severity: string]: number }` — `findings` split by tag (`blocking`, `nit`, `question`) |
 | `updatedAt` | string — ISO date the numbers were read |
 
-A review row is one run, and a single PR gets many (re-pushes, retries, `/fouine` commands), so `prsReviewed` counts each repo + PR pair once. `skipped`, `failed` and in-flight runs alone don't count. Refiner, implementer and improver runs are left out (trigger `refine`, `implement` or `improve`; the improver also uses PR number `0`). Nothing else is returned: no repo names, costs, tokens or models.
+```json
+{
+  "prsReviewed": 728,
+  "repos": 21,
+  "reviews": 2900,
+  "findings": 6100,
+  "findingsBySeverity": { "nit": 3900, "blocking": 1500, "question": 700 },
+  "updatedAt": "2026-11-29T19:00:00.000Z"
+}
+```
+
+(Illustrative values.)
+
+Every number describes the same set of review runs: `completed`, on a real PR, and not written by an agent. Refiner, implementer and improver runs are left out (trigger `refine`, `implement` or `improve`; the improver also uses PR number `0`).
+
+A review row is one run, and a single PR gets many (re-pushes, retries, `/fouine` commands), so `prsReviewed` counts each repo + PR pair once while `reviews` counts the runs. `reviews` is lower than the dashboard's review count, which only drops `skipped` rows and so includes failed and in-flight runs and the agents' runs.
+
+`findings` counts inline findings, the comments pinned to a line of the diff. The review summary and plain PR comments aren't counted. Findings are never deduplicated or removed, and a `/fouine skip nits` dismissal leaves them in place, so this is everything that was posted. `findings` always equals the sum of `findingsBySeverity`.
+
+Nothing else is returned: no repo names, PR titles, costs, tokens or models.
 
 ### Chart panels
 

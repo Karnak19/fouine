@@ -924,9 +924,15 @@ test("reviews.agents rolls up per trigger: status counts, cost/tokens sums, avg 
   ).toEqual([]);
 });
 
-test("publicStats counts distinct reviewed PRs, not runs, and ignores agent rows", () => {
+test("public stats: distinct PRs vs runs, agent rows out, inline findings by severity", () => {
   // The test DB is shared across tests, so assert on the delta.
-  const before = reviews.publicStats.get()!;
+  const snapshot = () => ({
+    ...reviews.publicStats.get()!,
+    runs: reviews.publicRuns.get()!.count,
+    findings: findings.publicCount.get()!.count,
+    severity: Object.fromEntries(findings.publicBySeverity.all().map((r) => [r.severity, r.count])),
+  });
+  const before = snapshot();
   const a = "acme/public-stats-a";
   const b = "acme/public-stats-b";
   const c = "acme/public-stats-agents-only";
@@ -941,16 +947,31 @@ test("publicStats counts distinct reviewed PRs, not runs, and ignores agent rows
       reviews.complete.run({ $id: row.id, $cost: 0.1, $tokens: 10, $model: "m", $patch: null });
     else if (status === "failed") reviews.fail.run({ $id: row.id, $error: "boom" });
     else if (status === "skipped") reviews.skip.run({ $id: row.id, $patch: null });
+    return row;
   };
+  const finding = (review: { id: number; repo_full_name: string; pr_number: number }, kind: string, severity: string | null) =>
+    findings.insert.run({
+      $review: review.id, $repo: review.repo_full_name, $pr: review.pr_number, $kind: kind,
+      $severity: severity, $event: kind === "summary" ? "COMMENT" : null,
+      $path: kind === "inline" ? "src/x.ts" : null, $line: kind === "inline" ? 1 : null,
+      $body: "b", $github_review_id: null, $github_comment_id: null,
+    });
 
-  // a#1: three completed runs (opened, re-push, command) → one PR.
-  run(a, 1, "opened", "completed");
+  // a#1: three completed runs (opened, re-push, command) → one PR, three runs.
+  const a1 = run(a, 1, "opened", "completed");
   run(a, 1, "synchronize", "completed");
   run(a, 1, "command", "completed");
-  // a#2: failed then a completed retry → counts once.
-  run(a, 2, "opened", "failed");
-  run(a, 2, "retry", "completed");
-  // a#3: only failed/skipped/pending runs → not reviewed.
+  finding(a1, "summary", null); // the review body: not an issue
+  finding(a1, "inline", "blocking");
+  finding(a1, "inline", "nit");
+  finding(a1, "inline", "nit");
+  finding(a1, "comment", null); // a plain PR comment: not an issue
+  // a#2: failed then a completed retry → counts once, one run.
+  const a2fail = run(a, 2, "opened", "failed");
+  finding(a2fail, "inline", "nit"); // posted by a run that then failed: out
+  const a2 = run(a, 2, "retry", "completed");
+  finding(a2, "inline", "question");
+  // a#3/a#4: only failed/skipped/pending runs → not reviewed.
   run(a, 3, "opened", "failed");
   run(a, 3, "synchronize", "skipped");
   run(a, 4, "opened", "pending");
@@ -958,11 +979,20 @@ test("publicStats counts distinct reviewed PRs, not runs, and ignores agent rows
   run(b, 1, null, "completed");
   // Agent rows never count, even completed: refiner/implementer use the
   // issue number, the improver uses pr_number 0.
-  run(c, 10, "refine", "completed");
+  const refine = run(c, 10, "refine", "completed");
+  finding(refine, "inline", "blocking");
   run(c, 11, "implement", "completed");
   run(c, 0, "improve", "completed");
 
-  const after = reviews.publicStats.get()!;
+  const after = snapshot();
   expect(after.prs_reviewed - before.prs_reviewed).toBe(3);
   expect(after.repos - before.repos).toBe(2);
+  expect(after.runs - before.runs).toBe(5);
+  expect(after.findings - before.findings).toBe(4);
+  const delta = (k: string) => (after.severity[k] ?? 0) - (before.severity[k] ?? 0);
+  expect({ blocking: delta("blocking"), nit: delta("nit"), question: delta("question") }).toEqual({
+    blocking: 1,
+    nit: 2,
+    question: 1,
+  });
 });

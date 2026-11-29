@@ -3,7 +3,7 @@ import { staticPlugin } from "@elysia/static";
 import { oAuthDiscoveryMetadata, oAuthProtectedResourceMetadata } from "better-auth/plugins";
 import { resolve } from "node:path";
 import { config } from "~/config";
-import { reviews } from "~/db";
+import { findings, reviews } from "~/db";
 import { verifyAndDispatch, VerificationError } from "~/server/webhook";
 import { apiRoutes } from "~/server/api";
 import { auth, migrateAuth } from "~/server/auth";
@@ -228,11 +228,16 @@ export async function createServer() {
     // Counts only — see reviews.publicStats.
     .get("/public/stats", ({ set }) => {
       const row = reviews.publicStats.get();
+      const findingsBySeverity: Record<string, number> = {};
+      for (const r of findings.publicBySeverity.all()) findingsBySeverity[r.severity] = r.count;
       set.headers["cache-control"] = "public, max-age=3600";
       set.headers["access-control-allow-origin"] = "*";
       return {
         prsReviewed: row?.prs_reviewed ?? 0,
         repos: row?.repos ?? 0,
+        reviews: reviews.publicRuns.get()?.count ?? 0,
+        findings: findings.publicCount.get()?.count ?? 0,
+        findingsBySeverity,
         updatedAt: new Date().toISOString(),
       };
     })

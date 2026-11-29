@@ -27,16 +27,25 @@ test("a missing asset still 404s instead of returning the HTML shell", async () 
   expect(res.headers.get("content-type") ?? "").not.toContain("text/html");
 });
 
-test("GET /public/stats is public and returns only the two counts", async () => {
+test("GET /public/stats is public and returns only counts", async () => {
   const app = await createServer();
   const res = await app.handle(new Request("http://localhost/public/stats"));
   expect(res.status).toBe(200);
   expect(res.headers.get("cache-control")).toBe("public, max-age=3600");
   expect(res.headers.get("access-control-allow-origin")).toBe("*");
   const body = (await res.json()) as Record<string, unknown>;
-  expect(Object.keys(body).sort()).toEqual(["prsReviewed", "repos", "updatedAt"]);
-  expect(typeof body.prsReviewed).toBe("number");
-  expect(typeof body.repos).toBe("number");
+  expect(Object.keys(body).sort()).toEqual([
+    "findings",
+    "findingsBySeverity",
+    "prsReviewed",
+    "repos",
+    "reviews",
+    "updatedAt",
+  ]);
+  for (const k of ["prsReviewed", "repos", "reviews", "findings"]) expect(typeof body[k]).toBe("number");
+  const bySeverity = body.findingsBySeverity as Record<string, number>;
+  expect(typeof bySeverity).toBe("object");
+  expect(Object.values(bySeverity).reduce((n, v) => n + v, 0)).toBe(body.findings as number);
   expect(Number.isNaN(Date.parse(body.updatedAt as string))).toBe(false);
 });
 
