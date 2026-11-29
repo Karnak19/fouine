@@ -759,21 +759,14 @@ export const findings = {
      WHERE repo_full_name = $repo AND github_review_id = $github_review_id
      ORDER BY id`,
   ),
-  // Issues fouine raised, for GET /public/stats: one inline finding = one
-  // comment pinned to a line of the diff. Summary rows (the review body) and
-  // plain PR comments are not issues and are left out, as is a null severity
-  // — the same inline-only rule as bySeverity below, so the total always equals
-  // the sum of the severity breakdown. Rows are never deleted or deduplicated
-  // (a `/fouine skip nits` dismissal lives in nit_dismissals and leaves the
+  // Issues fouine raised, for GET /public/stats, by severity. One inline
+  // finding = one comment pinned to a line of the diff. Summary rows (the
+  // review body) and plain PR comments are not issues and are left out — the
+  // same inline-only rule as bySeverity below. The route sums these buckets for
+  // its `findings` total. Rows are never deleted or deduplicated (a
+  // `/fouine skip nits` dismissal lives in nit_dismissals and leaves the
   // finding alone), so this is everything that was posted. Scoped to the same
   // review runs as the other public numbers through review_id.
-  publicCount: db.prepare<{ count: number }, []>(
-    `SELECT COUNT(*) AS count
-     FROM findings
-     JOIN reviews ON findings.review_id = reviews.id
-     WHERE findings.kind = 'inline' AND findings.severity IS NOT NULL
-       AND ${PUBLIC_REVIEW_RUN}`,
-  ),
   publicBySeverity: db.prepare<SeverityStatsRow, []>(
     `SELECT findings.severity AS severity, COUNT(*) AS count
      FROM findings

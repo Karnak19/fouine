@@ -929,7 +929,6 @@ test("public stats: distinct PRs vs runs, agent rows out, inline findings by sev
   const snapshot = () => ({
     ...reviews.publicStats.get()!,
     runs: reviews.publicRuns.get()!.count,
-    findings: findings.publicCount.get()!.count,
     severity: Object.fromEntries(findings.publicBySeverity.all().map((r) => [r.severity, r.count])),
   });
   const before = snapshot();
@@ -988,7 +987,6 @@ test("public stats: distinct PRs vs runs, agent rows out, inline findings by sev
   expect(after.prs_reviewed - before.prs_reviewed).toBe(3);
   expect(after.repos - before.repos).toBe(2);
   expect(after.runs - before.runs).toBe(5);
-  expect(after.findings - before.findings).toBe(4);
   const delta = (k: string) => (after.severity[k] ?? 0) - (before.severity[k] ?? 0);
   expect({ blocking: delta("blocking"), nit: delta("nit"), question: delta("question") }).toEqual({
     blocking: 1,

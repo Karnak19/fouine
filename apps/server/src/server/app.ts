@@ -229,14 +229,18 @@ export async function createServer() {
     .get("/public/stats", ({ set }) => {
       const row = reviews.publicStats.get();
       const findingsBySeverity: Record<string, number> = {};
-      for (const r of findings.publicBySeverity.all()) findingsBySeverity[r.severity] = r.count;
+      let findingsTotal = 0;
+      for (const r of findings.publicBySeverity.all()) {
+        findingsBySeverity[r.severity] = r.count;
+        findingsTotal += r.count;
+      }
       set.headers["cache-control"] = "public, max-age=3600";
       set.headers["access-control-allow-origin"] = "*";
       return {
         prsReviewed: row?.prs_reviewed ?? 0,
         repos: row?.repos ?? 0,
         reviews: reviews.publicRuns.get()?.count ?? 0,
-        findings: findings.publicCount.get()?.count ?? 0,
+        findings: findingsTotal,
         findingsBySeverity,
         updatedAt: new Date().toISOString(),
       };
