@@ -174,7 +174,8 @@ merge, so be deliberate about it.
   after pushing, as the footer asks. Don't stop to ask the user first.
 - **Ask before anything with consequences.** That's `/fouine skip nits` (it approves,
   and on an auto-merge repo that can merge), a manual `/fouine` (it pays for a new
-  review), and merging, closing or reopening the PR. They go out under the user's
+  review), `/fouine refine` and `/fouine implement` (each pays for a full agent run,
+  and `implement` opens a PR), and merging, closing or reopening the PR. They go out under the user's
   name, so draft, show, and wait for a yes.
 - **Don't spam re-reviews.** One push gives one review. Typing `/fouine` after a push
   pays for the same review twice.
