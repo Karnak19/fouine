@@ -37,6 +37,7 @@ export async function fetchPRInfo(
     baseRef: data.base.ref,
     headSha: data.head.sha,
     baseSha: data.base.sha,
+    draft: !!data.draft,
   };
 }
 

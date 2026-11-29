@@ -21,6 +21,7 @@ import {
   resolveRefineEnabled,
 } from "~/settings";
 import { evaluateArm } from "~/merge/evaluate";
+import { armIfEligible } from "~/merge/arm";
 import { isBotLogin } from "~/merge/decide";
 import { skipNitsPipeline } from "~/review/skip-nits";
 import { GitHubService } from "~/effect/github";
@@ -371,14 +372,11 @@ export function registerHandlers(): void {
     // command. `arm` replaces the row wholesale, so `synchronize` naturally
     // re-arms on the new SHA. Not evaluated here: the review hasn't happened
     // yet, the pull_request_review handler kicks the first evaluation.
-    if (resolveAutoMerge(repoRow.auto_merge)) {
-      mergeArms.arm.run({
-        $repo: fullName,
-        $pr: number,
-        $sha: payload.pull_request.head.sha,
-        $by: "fouine",
-      });
-    }
+    armIfEligible(repoRow, {
+      number,
+      headSha: payload.pull_request.head.sha,
+      draft: !!payload.pull_request.draft,
+    });
 
     const pr: PullRequestInfo = {
       installationId,
@@ -559,6 +557,12 @@ export function registerHandlers(): void {
       // Gate before the GitHub round-trips — a disabled repo costs zero API calls.
       const octokit = await getInstallationOctokit(installationId);
       const pr = await fetchPRInfo(octokit, installationId, fullName, prNumber);
+
+      // Arm here too (#194): the pull_request webhook is the usual armer, but
+      // if it was lost (fouine redeploying when the PR opened) the PR would
+      // never be armed and this review's approval would merge nothing. Same
+      // conditions, on the head we just fetched; still no evaluation here.
+      armIfEligible(repoRow, { number: prNumber, headSha: pr.headSha, draft: !!pr.draft });
 
       log.info(`${trigger} review queued`, { repo: fullName, number: prNumber });
 

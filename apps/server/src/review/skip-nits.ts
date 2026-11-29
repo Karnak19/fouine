@@ -6,8 +6,9 @@
 // the GitHub reads/writes (skipNitsPipeline). webhook.ts only wires it up.
 
 import { Effect } from "effect";
-import { findings, nitDismissals, type FindingRow } from "~/db";
+import { findings, nitDismissals, repos, type FindingRow } from "~/db";
 import { GitHubService } from "~/effect/github";
+import { armIfEligible } from "~/merge/arm";
 import { latestFouineReview } from "~/merge/decide";
 import { log } from "~/server/log";
 
@@ -230,6 +231,17 @@ export function skipNitsPipeline(
       reviewUrl: fouineRaw.find((r) => r.id === decision.review.id)?.html_url,
       skipped: decision.skipped,
     });
+    // Arm BEFORE approving (#194): the approval fires a pull_request_review
+    // webhook, and that handler only evaluates a PR that's already armed.
+    // Arming after would race it, and the approval could merge nothing. Same
+    // conditions as every other armer, on the current head.
+    yield* Effect.sync(() =>
+      armIfEligible(repos.get.get({ $full_name: repoFullName }), {
+        number: prNumber,
+        headSha: pull.headSha,
+        draft: pull.draft,
+      }),
+    );
     const approvalId = yield* gh
       .approvePull(octokit, owner, repo, prNumber, reviewed, body)
       .pipe(Effect.catchAll(fail("approvePull")));

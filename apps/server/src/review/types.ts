@@ -8,6 +8,9 @@ export interface PullRequestInfo {
   baseRef: string;
   headSha: string;
   baseSha: string;
+  // Set by fetchPRInfo (the API's view); the pull_request webhook skips
+  // drafts before it builds one, so it leaves this out.
+  draft?: boolean;
 }
 
 export type ReviewStatus = "pending" | "running" | "completed" | "failed";
