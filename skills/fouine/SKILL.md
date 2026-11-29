@@ -170,8 +170,13 @@ merge, so be deliberate about it.
 
 ## Guardrails
 
-- **Never post a `/fouine` command, a thread reply or a summary comment for the user
-  without their OK.** It goes out under their name. Draft it, show it, wait for a yes.
+- **Thread replies and the summary comment are part of the loop.** Post them yourself
+  after pushing, as the footer asks. Don't stop to ask the user first.
+- **Ask before anything with consequences.** That's `/fouine skip nits` (it approves,
+  and on an auto-merge repo that can merge), a manual `/fouine` (it pays for a new
+  review), `/fouine refine` and `/fouine implement` (each pays for a full agent run,
+  and `implement` opens a PR), and merging, closing or reopening the PR. They go out under the user's
+  name, so draft, show, and wait for a yes.
 - **Don't spam re-reviews.** One push gives one review. Typing `/fouine` after a push
   pays for the same review twice.
 - **Use `/fouine stop`** to cancel a review you started by mistake or that is
