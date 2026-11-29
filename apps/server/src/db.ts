@@ -619,6 +619,26 @@ export const reviews = {
      ORDER BY last DESC
      LIMIT 20`,
   ),
+  // The two public numbers behind GET /public/stats (the portfolio badge).
+  // A reviews row is one *run*, not one PR — re-pushes, retries and /fouine
+  // commands each add a row — so this counts DISTINCT (repo, PR) pairs instead.
+  // A PR counts once it has at least one `completed` review run: skipped,
+  // failed and in-flight runs alone don't make a PR "reviewed".
+  // The agents share this table and must not count as PR reviews: the improver
+  // is stored with pr_number = 0 and trigger 'improve'; the refiner and
+  // implementer carry the *issue* number with trigger 'refine'/'implement'.
+  // Same exclusion as reviewedPRsSince. Legacy rows with a null trigger predate
+  // the agents, so they are reviews and stay in. Unfiltered by design — it is
+  // an all-time total — and it exposes counts only, never names or costs.
+  publicStats: db.prepare<{ prs_reviewed: number; repos: number }, []>(
+    `SELECT COUNT(*) AS prs_reviewed,
+            COUNT(DISTINCT repo_full_name) AS repos
+     FROM (SELECT DISTINCT repo_full_name, pr_number
+           FROM reviews
+           WHERE status = 'completed'
+             AND pr_number > 0
+             AND (trigger IS NULL OR trigger NOT IN ('improve', 'refine', 'implement')))`,
+  ),
   // The most expensive reviews. A skip costs nothing, but exclude it explicitly
   // rather than leaning on `cost IS NOT NULL` staying that way.
   topCost: db.prepare<TopCostRow, StatsFilter>(

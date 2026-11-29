@@ -3,6 +3,7 @@ import { staticPlugin } from "@elysia/static";
 import { oAuthDiscoveryMetadata, oAuthProtectedResourceMetadata } from "better-auth/plugins";
 import { resolve } from "node:path";
 import { config } from "~/config";
+import { reviews } from "~/db";
 import { verifyAndDispatch, VerificationError } from "~/server/webhook";
 import { apiRoutes } from "~/server/api";
 import { auth, migrateAuth } from "~/server/auth";
@@ -184,6 +185,7 @@ export async function createServer() {
           !p.startsWith("/webhook") &&
           !p.startsWith("/internal") &&
           p !== "/health" &&
+          !p.startsWith("/public/") &&
           !isAssetPath(p)
         ) {
           return spaShell(request);
@@ -220,6 +222,20 @@ export async function createServer() {
     // routes win over the catch-all, same reason better-auth is delegated in
     // onRequest.
     .use(internalRoutes)
+    // Public, read-only totals for the portfolio site, fetched server-side once
+    // a day. Outside /api on purpose so the session gate never applies (see
+    // requiresSession), and skipped by the SPA fallback in onRequest above.
+    // Counts only — see reviews.publicStats.
+    .get("/public/stats", ({ set }) => {
+      const row = reviews.publicStats.get();
+      set.headers["cache-control"] = "public, max-age=3600";
+      set.headers["access-control-allow-origin"] = "*";
+      return {
+        prsReviewed: row?.prs_reviewed ?? 0,
+        repos: row?.repos ?? 0,
+        updatedAt: new Date().toISOString(),
+      };
+    })
     .use(
       await staticPlugin({
         assets: assetsDir,

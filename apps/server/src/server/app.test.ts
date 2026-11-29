@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createServer, isAssetPath } from "~/server/app";
+import { createServer, isAssetPath, isAuthorized } from "~/server/app";
 
 // #191: repo names can end in anything a file can, so /repos/* deep links must
 // reach the SPA shell instead of being mistaken for a missing asset.
@@ -25,4 +25,25 @@ test("a missing asset still 404s instead of returning the HTML shell", async () 
   const res = await app.handle(new Request("http://localhost/favicon-nope.png"));
   expect(res.status).toBe(404);
   expect(res.headers.get("content-type") ?? "").not.toContain("text/html");
+});
+
+test("GET /public/stats is public and returns only the two counts", async () => {
+  const app = await createServer();
+  const res = await app.handle(new Request("http://localhost/public/stats"));
+  expect(res.status).toBe(200);
+  expect(res.headers.get("cache-control")).toBe("public, max-age=3600");
+  expect(res.headers.get("access-control-allow-origin")).toBe("*");
+  const body = (await res.json()) as Record<string, unknown>;
+  expect(Object.keys(body).sort()).toEqual(["prsReviewed", "repos", "updatedAt"]);
+  expect(typeof body.prsReviewed).toBe("number");
+  expect(typeof body.repos).toBe("number");
+  expect(Number.isNaN(Date.parse(body.updatedAt as string))).toBe(false);
+});
+
+test("the session gate never applies to /public/stats", async () => {
+  const allowed = await isAuthorized(new Request("http://localhost/public/stats"), {
+    enabled: true,
+    getSession: async () => null,
+  });
+  expect(allowed).toBe(true);
 });

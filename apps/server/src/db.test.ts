@@ -923,3 +923,46 @@ test("reviews.agents rolls up per trigger: status counts, cost/tokens sums, avg 
     reviews.agents.all({ $from: null, $to: null, $repo: "acme/agents-none", $model: null }),
   ).toEqual([]);
 });
+
+test("publicStats counts distinct reviewed PRs, not runs, and ignores agent rows", () => {
+  // The test DB is shared across tests, so assert on the delta.
+  const before = reviews.publicStats.get()!;
+  const a = "acme/public-stats-a";
+  const b = "acme/public-stats-b";
+  const c = "acme/public-stats-agents-only";
+  for (const full of [a, b, c])
+    repos.upsert.run({ $full_name: full, $installation_id: 1, $prompt: null, $model: null });
+
+  const run = (repo: string, pr: number, trigger: string | null, status: string) => {
+    const row = reviews.insert.get({
+      $repo: repo, $pr: pr, $title: "t", $session: null, $status: "pending", $trigger: trigger, $attempt: 0,
+    })!;
+    if (status === "completed")
+      reviews.complete.run({ $id: row.id, $cost: 0.1, $tokens: 10, $model: "m", $patch: null });
+    else if (status === "failed") reviews.fail.run({ $id: row.id, $error: "boom" });
+    else if (status === "skipped") reviews.skip.run({ $id: row.id, $patch: null });
+  };
+
+  // a#1: three completed runs (opened, re-push, command) → one PR.
+  run(a, 1, "opened", "completed");
+  run(a, 1, "synchronize", "completed");
+  run(a, 1, "command", "completed");
+  // a#2: failed then a completed retry → counts once.
+  run(a, 2, "opened", "failed");
+  run(a, 2, "retry", "completed");
+  // a#3: only failed/skipped/pending runs → not reviewed.
+  run(a, 3, "opened", "failed");
+  run(a, 3, "synchronize", "skipped");
+  run(a, 4, "opened", "pending");
+  // b#1: a legacy row with no trigger still counts.
+  run(b, 1, null, "completed");
+  // Agent rows never count, even completed: refiner/implementer use the
+  // issue number, the improver uses pr_number 0.
+  run(c, 10, "refine", "completed");
+  run(c, 11, "implement", "completed");
+  run(c, 0, "improve", "completed");
+
+  const after = reviews.publicStats.get()!;
+  expect(after.prs_reviewed - before.prs_reviewed).toBe(3);
+  expect(after.repos - before.repos).toBe(2);
+});

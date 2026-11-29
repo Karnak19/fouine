@@ -1,6 +1,6 @@
 # REST API
 
-All dashboard endpoints are prefixed with `/api`. Four endpoints live outside that prefix: `/health`, `/webhook/github`, `/webhook/channels/{slack|discord}` and `/internal/reviews/:id/findings`. The OAuth discovery paths under `/.well-known/` are outside it too.
+All dashboard endpoints are prefixed with `/api`. Five endpoints live outside that prefix: `/health`, `/public/stats`, `/webhook/github`, `/webhook/channels/{slack|discord}` and `/internal/reviews/:id/findings`. The OAuth discovery paths under `/.well-known/` are outside it too.
 
 ## Authentication
 
@@ -258,6 +258,22 @@ Accepts the filter params above. `200 →`
 `allModels` is deliberately unfiltered: it lists every model ever recorded so a filter dropdown never loses its own options.
 
 Every aggregate here excludes `skipped` reviews. `latency` is computed over `completed` reviews only.
+
+### Public stats
+
+```
+GET /public/stats
+```
+
+Public and read-only: no session, even with OAuth on, because it lives outside `/api`. Made for showing fouine's totals on another site. Sent with `Cache-Control: public, max-age=3600` and `Access-Control-Allow-Origin: *`. `200 →`
+
+| Key | Type |
+|---|---|
+| `prsReviewed` | number — distinct pull requests with at least one `completed` review |
+| `repos` | number — distinct repos among those pull requests |
+| `updatedAt` | string — ISO date the numbers were read |
+
+A review row is one run, and a single PR gets many (re-pushes, retries, `/fouine` commands), so `prsReviewed` counts each repo + PR pair once. `skipped`, `failed` and in-flight runs alone don't count. Refiner, implementer and improver runs are left out (trigger `refine`, `implement` or `improve`; the improver also uses PR number `0`). Nothing else is returned: no repo names, costs, tokens or models.
 
 ### Chart panels
 
