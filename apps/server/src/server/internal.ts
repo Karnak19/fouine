@@ -5,6 +5,7 @@ import { findings, repos, reviews, type ReviewRow } from "~/db";
 import { getInstallationOctokit } from "~/github";
 import { resolveAutoReady, resolveImplementLabel } from "~/settings";
 import { publishFindings } from "~/server/events";
+import { latestChecks } from "~/merge/decide";
 import {
   formatCiResults,
   type Annotation,
@@ -381,9 +382,12 @@ export const internalRoutes = new Elysia({ prefix: "/internal" })
 
       const checks = await octokit.rest.checks.listForRef({ owner, repo, ref: sha, per_page: 100 });
       // Our own check run reports the review itself; including it is noise at
-      // best and self-referential confusion at worst.
-      const runs: Array<CheckRun & { id: number }> = (checks.data.check_runs ?? [])
-        .filter((r) => !/^fouine/i.test(r.name))
+      // best and self-referential confusion at worst. Superseded runs (a
+      // cancelled run replaced by a re-run) are dropped the same way the merger
+      // drops them, or the model reads a stale "cancelled" as a failure.
+      const runs: Array<CheckRun & { id: number }> = latestChecks(
+        (checks.data.check_runs ?? []).filter((r) => !/^fouine/i.test(r.name)),
+      )
         .map((r) => ({
           id: r.id,
           name: r.name,
