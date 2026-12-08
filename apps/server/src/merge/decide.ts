@@ -9,6 +9,9 @@ export interface MergeReview {
 }
 
 export interface MergeCheck {
+  // GitHub check run id — monotonic, so a higher id is a newer run. Used to
+  // pick the latest run when a name appears more than once (see latestChecks).
+  id: number;
   name: string;
   status: string; // queued | in_progress | completed
   conclusion: string | null; // success | failure | neutral | cancelled | skipped | timed_out | action_required
@@ -82,6 +85,20 @@ export function latestFouineReview<T extends Pick<MergeReview, "state" | "submit
     .at(-1);
 }
 
+// GitHub keeps superseded check runs on a SHA: a re-run, or a workflow with
+// `concurrency: cancel-in-progress`, leaves an old `cancelled` run next to the
+// newer one under the same name — often in a different check suite, so
+// listForRef's `filter: "latest"` doesn't dedupe it. Only the newest run per
+// name counts, which is how GitHub itself evaluates checks.
+export function latestChecks<T extends Pick<MergeCheck, "id" | "name">>(checks: T[]): T[] {
+  const byName = new Map<string, T>();
+  for (const c of checks) {
+    const prev = byName.get(c.name);
+    if (!prev || c.id > prev.id) byName.set(c.name, c);
+  }
+  return [...byName.values()];
+}
+
 export function shouldMerge(state: MergeState): MergeDecision {
   // 6. Head must still be the armed SHA — a new push disarms elsewhere, but
   // re-checking here is the last line of defence against a race.
@@ -126,7 +143,8 @@ export function shouldMerge(state: MergeState): MergeDecision {
 
   // 5. Checks + commit statuses, filtered to required ones when known.
   const required = state.requiredChecks;
-  const checks = required ? state.checks.filter((c) => required.includes(c.name)) : state.checks;
+  const latest = latestChecks(state.checks);
+  const checks = required ? latest.filter((c) => required.includes(c.name)) : latest;
   const statuses = required ? state.statuses.filter((s) => required.includes(s.name)) : state.statuses;
 
   for (const c of checks) {
