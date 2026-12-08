@@ -7,7 +7,7 @@ import { Effect } from "effect";
 import { findings, mergeArms, repos, reviews } from "~/db";
 import { resolveAutoMerge, resolveMergeMethod } from "~/settings";
 import { GitHubService } from "~/effect/github";
-import { isBotLogin, shouldMerge, type MergeReview, type MergeState } from "~/merge/decide";
+import { isBotLogin, latestChecks, shouldMerge, type MergeReview, type MergeState } from "~/merge/decide";
 import { assessMergeRisk, type AssessMergeRiskInput, type MergeRiskAssessment } from "~/merge/assess";
 import { renderRecap } from "~/merge/recap";
 import { log } from "~/server/log";
@@ -272,9 +272,11 @@ export function evaluatePipeline(
     const allReviews = yield* Effect.sync(() =>
       reviews.byRepoPR.all({ $repo: repoFullName, $pr: prNumber, $limit: 500 }),
     );
+    // Superseded runs (cancelled then re-run) would otherwise be counted twice.
+    const currentChecks = latestChecks(state.checks);
     const passingChecks = requiredChecks
-      ? state.checks.filter((c) => requiredChecks.includes(c.name))
-      : state.checks;
+      ? currentChecks.filter((c) => requiredChecks.includes(c.name))
+      : currentChecks;
 
     const recap = renderRecap({
       method,

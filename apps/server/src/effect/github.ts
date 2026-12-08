@@ -324,7 +324,7 @@ export class GitHubService extends Effect.Service<GitHubService>()("app/GitHubSe
       sha: string,
     ): Effect.Effect<
       {
-        checks: Array<{ name: string; status: string; conclusion: string | null }>;
+        checks: Array<{ id: number; name: string; status: string; conclusion: string | null }>;
         statuses: Array<{ name: string; state: string }>;
       },
       GitHubError
@@ -337,6 +337,7 @@ export class GitHubService extends Effect.Service<GitHubService>()("app/GitHubSe
           ]);
           return {
             checks: checkRuns.data.check_runs.map((c) => ({
+              id: c.id,
               name: c.name,
               status: c.status,
               conclusion: c.conclusion,

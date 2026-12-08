@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { shouldMerge, latestFouineReview, isBotLogin, type MergeState } from "~/merge/decide";
+import { shouldMerge, latestChecks, latestFouineReview, isBotLogin, type MergeState } from "~/merge/decide";
 
 const SHA = "abc1234";
 
@@ -11,7 +11,7 @@ function baseState(overrides: Partial<MergeState> = {}): MergeState {
     mergeable: true,
     fouineReviews: [{ user: "fouine[bot]", state: "APPROVED", submitted_at: "2026-01-01T00:00:00Z" }],
     humanReviews: [],
-    checks: [{ name: "ci", status: "completed", conclusion: "success" }],
+    checks: [{ id: 1, name: "ci", status: "completed", conclusion: "success" }],
     statuses: [],
     requiredChecks: null,
     authorIsBot: false,
@@ -121,8 +121,8 @@ test("neutral and skipped check conclusions count as passing", () => {
   const d = shouldMerge(
     baseState({
       checks: [
-        { name: "a", status: "completed", conclusion: "neutral" },
-        { name: "b", status: "completed", conclusion: "skipped" },
+        { id: 2, name: "a", status: "completed", conclusion: "neutral" },
+        { id: 3, name: "b", status: "completed", conclusion: "skipped" },
       ],
     }),
   );
@@ -130,12 +130,12 @@ test("neutral and skipped check conclusions count as passing", () => {
 });
 
 test("a failed check blocks", () => {
-  const d = shouldMerge(baseState({ checks: [{ name: "ci", status: "completed", conclusion: "failure" }] }));
+  const d = shouldMerge(baseState({ checks: [{ id: 4, name: "ci", status: "completed", conclusion: "failure" }] }));
   expect(d.ok).toBe(false);
 });
 
 test("an in-progress check waits, doesn't block", () => {
-  const d = shouldMerge(baseState({ checks: [{ name: "ci", status: "in_progress", conclusion: null }] }));
+  const d = shouldMerge(baseState({ checks: [{ id: 5, name: "ci", status: "in_progress", conclusion: null }] }));
   expect(d.ok).toBe(false);
   if (!d.ok) expect(d.wait).toBe(true);
 });
@@ -156,8 +156,8 @@ test("requiredChecks filters out a failing check that isn't required", () => {
     baseState({
       requiredChecks: ["required-ci"],
       checks: [
-        { name: "required-ci", status: "completed", conclusion: "success" },
-        { name: "flaky-optional", status: "completed", conclusion: "failure" },
+        { id: 8, name: "required-ci", status: "completed", conclusion: "success" },
+        { id: 9, name: "flaky-optional", status: "completed", conclusion: "failure" },
       ],
     }),
   );
@@ -168,7 +168,7 @@ test("requiredChecks still blocks on a failing required check", () => {
   const d = shouldMerge(
     baseState({
       requiredChecks: ["required-ci"],
-      checks: [{ name: "required-ci", status: "completed", conclusion: "failure" }],
+      checks: [{ id: 10, name: "required-ci", status: "completed", conclusion: "failure" }],
     }),
   );
   expect(d.ok).toBe(false);
@@ -234,4 +234,52 @@ test("isBotLogin", () => {
   expect(isBotLogin("fouine-slug", "fouine-slug")).toBe(true);
   expect(isBotLogin("alice", "fouine-slug")).toBe(false);
   expect(isBotLogin(null, "fouine-slug")).toBe(false);
+});
+
+test("latestChecks keeps only the newest run per name", () => {
+  const latest = latestChecks([
+    { id: 2, name: "a", status: "completed", conclusion: "success" },
+    { id: 1, name: "a", status: "completed", conclusion: "cancelled" },
+    { id: 3, name: "b", status: "completed", conclusion: "success" },
+  ]);
+  expect(latest).toHaveLength(2);
+  expect(latest.find((c) => c.name === "a")?.conclusion).toBe("success");
+});
+
+test("a cancelled run superseded by a successful one with the same name merges", () => {
+  const d = shouldMerge(
+    baseState({
+      checks: [
+        { id: 100, name: "fragment", status: "completed", conclusion: "cancelled" },
+        { id: 101, name: "fragment", status: "completed", conclusion: "success" },
+      ],
+    }),
+  );
+  expect(d).toEqual({ ok: true });
+});
+
+test("a newer failed run blocks even after an older success", () => {
+  const d = shouldMerge(
+    baseState({
+      checks: [
+        { id: 100, name: "fragment", status: "completed", conclusion: "success" },
+        { id: 101, name: "fragment", status: "completed", conclusion: "failure" },
+      ],
+    }),
+  );
+  expect(d.ok).toBe(false);
+  if (!d.ok) expect(d.wait).toBe(false);
+});
+
+test("a newer still-running run waits even after an older success", () => {
+  const d = shouldMerge(
+    baseState({
+      checks: [
+        { id: 100, name: "fragment", status: "completed", conclusion: "success" },
+        { id: 101, name: "fragment", status: "in_progress", conclusion: null },
+      ],
+    }),
+  );
+  expect(d.ok).toBe(false);
+  if (!d.ok) expect(d.wait).toBe(true);
 });
