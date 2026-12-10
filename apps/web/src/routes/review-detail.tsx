@@ -80,7 +80,7 @@ function mergeDelta(session: Session, delta: TranscriptDelta): Session | null {
 }
 
 export default function ReviewDetailPage() {
-  const { id } = useParams({ from: "/reviews/$id" });
+  const { id } = useParams({ from: "/runs/$id" });
   const numId = Number(id);
   const queryClient = useQueryClient();
 
@@ -287,7 +287,7 @@ export default function ReviewDetailPage() {
   return (
     <div className="space-y-6">
       <Link
-        to="/reviews"
+        to="/runs"
         className="text-sm text-zinc-400 hover:text-zinc-100 flex items-center gap-1"
       >
         <ArrowLeft size={14} /> Reviews

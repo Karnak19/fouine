@@ -47,7 +47,7 @@ export function RunRow({
   itemProps,
 }: {
   run: RunRowData;
-  /** Where the row goes, e.g. `/reviews/${run.id}`. */
+  /** Where the row goes, e.g. `/runs/${run.id}`. */
   href: string;
   /** Inline action, right edge, outside the link (a Retry or Stop button). */
   action?: ReactNode;
@@ -141,7 +141,7 @@ function RunDuration({ start, end }: { start: number; end: number | null }) {
  */
 export function RunList<T extends RunRowData>({
   runs,
-  hrefFor = (r) => `/reviews/${r.id}`,
+  hrefFor = (r) => `/runs/${r.id}`,
   actionFor,
   onRetry,
   canRetry = (r) => r.status === "failed",

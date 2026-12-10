@@ -1,5 +1,5 @@
 import { cn } from "@/lib/utils";
-import { agentOf, AGENTS, type AgentKey } from "@/lib/agents";
+import { agentOf, AGENTS, type AgentKind } from "@/lib/agents";
 import { triggerLabel } from "@/lib/format";
 
 // The run-status grammar, in one place. Every pill, dot and row reads from
@@ -126,7 +126,7 @@ export function AgentChip({
   className,
 }: {
   trigger?: string | null;
-  agent?: AgentKey;
+  agent?: AgentKind;
   className?: string;
 }) {
   const key = agent ?? agentOf(trigger);

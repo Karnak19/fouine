@@ -209,7 +209,7 @@ function TimelineRow({ r }: { r: ReviewRow }) {
   return (
     <li>
       <Link
-        to="/reviews/$id"
+        to="/runs/$id"
         params={{ id: String(r.id) }}
         className="flex items-center gap-3 px-4 py-3 hover:bg-zinc-900/60 transition-colors"
       >

@@ -1,32 +1,33 @@
-// The four agents and how a run's raw `trigger` rolls up into one of them.
-// refine/implement/improve are their own agents; everything else (opened, push,
-// reopened, /fouine, retry, ready_for_review) is review work.
-// Shared by the agent chip and any screen that groups runs by agent.
+import { agentOf as sharedAgentOf } from "@fouine/shared/agent";
+import type { AgentKind } from "@fouine/shared";
 
-export type AgentKey = "reviewer" | "improver" | "refiner" | "implementer";
+// Display metadata for the four agents. The keys are the shared `AgentKind`
+// (review | refine | implement | improve), the same values the server's
+// AGENT_SQL and the `agent` filter on /api/reviews use, so a screen never has
+// to translate between two spellings. Only the display names are nouns.
 
-export const AGENTS: Record<AgentKey, { name: string; description: string }> = {
-  reviewer: {
+export type { AgentKind };
+
+export const AGENTS: Record<AgentKind, { name: string; description: string }> = {
+  review: {
     name: "Reviewer",
     description: "Reviews pull requests when they open, change, or get a /fouine comment.",
   },
-  improver: {
+  improve: {
     name: "Improver",
     description: "Revisits repos on its own schedule and follows up on past reviews.",
   },
-  refiner: {
+  refine: {
     name: "Refiner",
     description: "Tidies newly opened issues so they are clear enough to build from.",
   },
-  implementer: {
+  implement: {
     name: "Implementer",
     description: "Implements issues carrying the ready label and opens a pull request.",
   },
 };
 
-export function agentOf(trigger: string | null | undefined): AgentKey {
-  if (trigger === "refine") return "refiner";
-  if (trigger === "implement") return "implementer";
-  if (trigger === "improve") return "improver";
-  return "reviewer";
+/** Which agent a run belongs to, from its raw trigger. Re-exported from @fouine/shared. */
+export function agentOf(trigger: string | null | undefined): AgentKind {
+  return sharedAgentOf(trigger ?? null);
 }

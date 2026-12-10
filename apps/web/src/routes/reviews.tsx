@@ -42,7 +42,7 @@ export default function ReviewsPage() {
 
   const setFilters = (patch: ReviewsSearch) =>
     navigate({
-      to: "/reviews",
+      to: "/runs",
       search: (prev: Record<string, unknown>) => validateReviewsSearch({ ...prev, ...patch }),
     });
 
@@ -93,7 +93,7 @@ export default function ReviewsPage() {
         {filtered && (
           <button
             type="button"
-            onClick={() => navigate({ to: "/reviews", search: {} })}
+            onClick={() => navigate({ to: "/runs", search: {} })}
             className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-zinc-400 transition-colors hover:bg-zinc-800/60 hover:text-zinc-100 cursor-pointer"
           >
             <X size={12} />
@@ -214,8 +214,8 @@ function ReviewTableRow({ r }: { r: ReviewRow }) {
         ) : (
           <div className="flex items-center gap-1.5 relative z-10">
             <Link
-              to="/repos/$owner/$name/pr/$number"
-              params={{ owner, name, number: String(r.pr_number) }}
+              to="/runs"
+              search={{ repo: `${owner}/${name}`, pr: r.pr_number }}
               className="text-sm text-zinc-300 hover:text-zinc-100 tabular-nums"
             >
               #{r.pr_number}
@@ -234,7 +234,7 @@ function ReviewTableRow({ r }: { r: ReviewRow }) {
       </TableCell>
       <TableCell className="max-w-[28rem]">
         <Link
-          to="/reviews/$id"
+          to="/runs/$id"
           params={{ id: String(r.id) }}
           title={r.title ?? undefined}
           className="block truncate text-sm text-zinc-300 after:absolute after:inset-0"
@@ -325,7 +325,7 @@ function EmptyState({ filtered }: { filtered: boolean }) {
           variant="ghost"
           size="sm"
           className="mt-3"
-          onClick={() => navigate({ to: "/reviews", search: {} })}
+          onClick={() => navigate({ to: "/runs", search: {} })}
         >
           Clear filters
         </Button>

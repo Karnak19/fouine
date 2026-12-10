@@ -69,7 +69,7 @@ export default function StatsPage() {
 
   const setFilters = (patch: StatsSearch) =>
     navigate({
-      to: "/stats",
+      to: "/insights/stats",
       search: (prev: Record<string, unknown>) => validateStatsSearch({ ...prev, ...patch }),
     });
 
@@ -194,7 +194,7 @@ export default function StatsPage() {
           <Button
             type="button"
             variant="ghost"
-            onClick={() => navigate({ to: "/stats", search: {} })}
+            onClick={() => navigate({ to: "/insights/stats", search: {} })}
             className="h-auto gap-1 px-2 py-1 text-xs text-zinc-400 hover:text-zinc-100"
           >
             <X size={12} />
@@ -615,7 +615,7 @@ function TopCost({ rows }: { rows?: Stats["topCost"] }) {
           {rows.map((r) => (
             <li key={r.id}>
               <Link
-                to="/reviews/$id"
+                to="/runs/$id"
                 params={{ id: String(r.id) }}
                 className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-zinc-800/40"
               >
@@ -710,7 +710,7 @@ function Reviews({ rows, pending }: { rows?: ReviewRow[]; pending: boolean }) {
                   <TableCell className="py-2.5 tabular-nums text-zinc-500">{r.id}</TableCell>
                   <TableCell className="py-2.5">
                     <Link
-                      to="/reviews/$id"
+                      to="/runs/$id"
                       params={{ id: String(r.id) }}
                       className="font-mono text-zinc-200 hover:text-ember-300 whitespace-nowrap"
                     >

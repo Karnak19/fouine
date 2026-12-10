@@ -20,7 +20,7 @@ export function PageHeader({
   title: ReactNode;
   /** Identity strings (owner/repo#12) read in mono; page names don't. */
   mono?: boolean;
-  /** Parent page link shown above the title, e.g. { to: "/reviews", label: "Reviews" }. */
+  /** Parent page link shown above the title, e.g. { to: "/runs", label: "Runs" }. */
   back?: { to: string; label: string };
   /** One quiet line under the title: counts, timestamps, a description. */
   meta?: ReactNode;

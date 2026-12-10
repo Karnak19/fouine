@@ -1,18 +1,12 @@
 import * as React from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
-import {
-  GitPullRequest,
-  Settings,
-  LayoutDashboard,
-  FolderGit2,
-  ChartNoAxesColumn,
-  MessageSquare,
-  LayoutTemplate,
-  Bot,
-  Copy,
-} from "lucide-react";
-import { api } from "@/lib/api";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { Activity, Copy, FolderGit2, RotateCcw, Settings, Square } from "lucide-react";
+import { api, queryKeys, type ReviewRow } from "@/lib/api";
+import { useSuspendHotkeys } from "@/lib/hotkeys";
+import { NAV } from "@/components/shell";
+import { Kbd } from "@/components/kbd";
 import {
   CommandDialog,
   CommandEmpty,
@@ -22,16 +16,16 @@ import {
   CommandList,
 } from "@/components/ui/command";
 
-const PAGES = [
-  { to: "/", label: "Dashboard", icon: <LayoutDashboard /> },
-  { to: "/repos", label: "Repositories", icon: <FolderGit2 /> },
-  { to: "/reviews", label: "Reviews", icon: <GitPullRequest /> },
-  { to: "/agents", label: "Agents", icon: <Bot /> },
-  { to: "/stats", label: "Stats", icon: <ChartNoAxesColumn /> },
-  { to: "/chat", label: "Chat", icon: <MessageSquare /> },
-  { to: "/build", label: "Build", icon: <LayoutTemplate /> },
-  { to: "/settings", label: "Settings", icon: <Settings /> },
-];
+// ⌘K. Pages first (with their `g` chords, so the palette teaches them), then
+// actions on live runs, then repos and runs by search. The run actions read the
+// inbox query the shell already keeps warm, so opening the palette costs no
+// request: in-flight runs offer Stop, runs that need you offer Retry.
+
+const MAX_ACTION_ROWS = 6;
+
+function runLabel(r: ReviewRow) {
+  return `${r.repo_full_name}#${r.pr_number}`;
+}
 
 export function CommandPalette({
   open,
@@ -41,11 +35,13 @@ export function CommandPalette({
   onOpenChange: (open: boolean) => void;
 }) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [query, setQuery] = React.useState("");
+  useSuspendHotkeys(open);
 
   React.useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
         onOpenChange(!open);
       }
@@ -54,10 +50,21 @@ export function CommandPalette({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onOpenChange]);
 
-  const { data: repos } = useQuery({ queryKey: ["repos"], queryFn: api.repos.list });
+  // A fresh palette every time: last session's half-typed query is noise.
+  React.useEffect(() => {
+    if (!open) setQuery("");
+  }, [open]);
 
-  const isReviewId = /^\d+$/.test(query.trim());
-  const showRecentReviews = query.trim().length >= 2;
+  const { data: repos } = useQuery({ queryKey: ["repos"], queryFn: api.repos.list, enabled: open });
+  const { data: inbox } = useQuery({
+    queryKey: queryKeys.inbox(),
+    queryFn: () => api.inbox.get(),
+    enabled: open,
+  });
+
+  const q = query.trim();
+  const isReviewId = /^\d+$/.test(q);
+  const showRecentReviews = q.length >= 2;
   const { data: reviews } = useQuery({
     queryKey: ["reviews", { limit: 200 }],
     queryFn: () => api.reviews.query({ limit: 200 }),
@@ -66,89 +73,162 @@ export function CommandPalette({
 
   const matchingReviews = React.useMemo(() => {
     if (!reviews || !showRecentReviews) return [];
-    const q = query.trim().toLowerCase();
+    const needle = q.toLowerCase();
     return reviews
       .filter(
-        (r) =>
-          (r.title ?? "").toLowerCase().includes(q) ||
-          r.repo_full_name.toLowerCase().includes(q),
+        (r) => (r.title ?? "").toLowerCase().includes(needle) || r.repo_full_name.toLowerCase().includes(needle),
       )
       .slice(0, 8);
-  }, [reviews, showRecentReviews, query]);
+  }, [reviews, showRecentReviews, q]);
+
+  const inFlight = (inbox?.active ?? []).slice(0, MAX_ACTION_ROWS);
+  const failed = (inbox?.needsYou ?? []).filter((r) => r.reason === "failed");
+  // Newest failure first: the one you most likely just watched go red.
+  const lastFailed = failed.reduce<ReviewRow | null>((a, r) => (a == null || r.id > a.id ? r : a), null);
+
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: ["reviews"] });
+  const retry = useMutation({
+    mutationFn: (r: ReviewRow) => api.reviews.retry(r.id),
+    onSuccess: (_d, r) => {
+      toast.success(`Retrying ${runLabel(r)}`);
+      void invalidate();
+    },
+    onError: (e: Error) => toast.error("Couldn't retry run", { description: e.message }),
+  });
+  const stop = useMutation({
+    mutationFn: (r: ReviewRow) => api.reviews.stop(r.id),
+    onSuccess: (_d, r) => {
+      toast.success(`Stopping ${runLabel(r)}`);
+      void invalidate();
+    },
+    onError: (e: Error) => toast.error("Couldn't stop run", { description: e.message }),
+  });
 
   function go(to: string, params?: Record<string, string>) {
     onOpenChange(false);
     navigate({ to, params } as never);
   }
+  function act(fn: () => void) {
+    onOpenChange(false);
+    fn();
+  }
 
   return (
     <CommandDialog open={open} onOpenChange={onOpenChange}>
-      <CommandInput placeholder="Search pages, repos, reviews…" value={query} onValueChange={setQuery} />
+      <CommandInput placeholder="Jump to a page, repo or run id…" value={query} onValueChange={setQuery} />
       <CommandList>
         <CommandEmpty>No results.</CommandEmpty>
-        <CommandGroup heading="Pages">
-          {PAGES.map((p) => (
-            <CommandItem key={p.to} value={p.label} onSelect={() => go(p.to)}>
-              {p.icon}
-              {p.label}
+        <CommandGroup heading="Go to">
+          {NAV.map((p) => (
+            <CommandItem key={p.to} value={`go ${p.label}`} onSelect={() => go(p.to)}>
+              <p.icon />
+              <span className="flex-1">{p.label}</span>
+              <Kbd keys={p.chord} />
             </CommandItem>
           ))}
         </CommandGroup>
-        <CommandGroup heading="Repositories">
+        {isReviewId && (
+          <CommandGroup heading="Run">
+            <CommandItem value={`open run ${q}`} onSelect={() => go("/runs/$id", { id: q })}>
+              <Activity />
+              Open run #{q}
+            </CommandItem>
+          </CommandGroup>
+        )}
+        {(lastFailed || inFlight.length > 0) && (
+          <CommandGroup heading="Actions">
+            {lastFailed && (
+              <CommandItem
+                value={`retry last failed run ${runLabel(lastFailed)}`}
+                onSelect={() => act(() => retry.mutate(lastFailed))}
+              >
+                <RotateCcw />
+                <span className="flex-1 truncate">
+                  Retry last failed run
+                  <span className="ml-2 font-mono text-label text-zinc-500">{runLabel(lastFailed)}</span>
+                </span>
+              </CommandItem>
+            )}
+            {failed
+              .filter((r) => r.id !== lastFailed?.id)
+              .slice(0, MAX_ACTION_ROWS - 1)
+              .map((r) => (
+                <CommandItem
+                  key={`retry-${r.id}`}
+                  value={`retry ${r.id} ${runLabel(r)} ${r.title ?? ""}`}
+                  onSelect={() => act(() => retry.mutate(r))}
+                >
+                  <RotateCcw />
+                  <span className="flex-1 truncate">
+                    Retry <span className="font-mono text-label text-zinc-400">{runLabel(r)}</span>
+                    {r.title && <span className="ml-2 text-label text-zinc-500">{r.title}</span>}
+                  </span>
+                </CommandItem>
+              ))}
+            {inFlight.map((r) => (
+              <CommandItem
+                key={`stop-${r.id}`}
+                value={`stop ${r.id} ${runLabel(r)} ${r.title ?? ""}`}
+                onSelect={() => act(() => stop.mutate(r))}
+              >
+                <Square />
+                <span className="flex-1 truncate">
+                  Stop <span className="font-mono text-label text-zinc-400">{runLabel(r)}</span>
+                  {r.title && <span className="ml-2 text-label text-zinc-500">{r.title}</span>}
+                </span>
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        )}
+        <CommandGroup heading="Repos">
           {repos?.map((r) => {
             const [owner, name] = r.full_name.split("/");
             return (
               <CommandItem
                 key={r.full_name}
                 value={r.full_name}
-                onSelect={() => go("/repos/$owner/$name", { owner, name })}
+                onSelect={() => go("/repos/$owner/$name", { owner: owner!, name: name! })}
               >
                 <FolderGit2 />
-                {r.full_name}
+                <span className="font-mono">{r.full_name}</span>
               </CommandItem>
             );
           })}
         </CommandGroup>
-        <CommandGroup heading="Repository settings">
+        <CommandGroup heading="Repo settings">
           {repos?.map((r) => {
             const [owner, name] = r.full_name.split("/");
             return (
               <CommandItem
                 key={r.full_name}
                 value={`${r.full_name} settings`}
-                onSelect={() => go("/repos/$owner/$name/settings", { owner, name })}
+                onSelect={() => go("/repos/$owner/$name/settings", { owner: owner!, name: name! })}
               >
                 <Settings />
-                {r.full_name} settings
+                <span className="font-mono">{r.full_name}</span>
+                <span className="text-zinc-500">settings</span>
               </CommandItem>
             );
           })}
         </CommandGroup>
-        <CommandGroup heading="Reviews">
-          {isReviewId && (
-            <CommandItem
-              value={`open review ${query.trim()}`}
-              onSelect={() => go("/reviews/$id", { id: query.trim() })}
-            >
-              <GitPullRequest />
-              Open review #{query.trim()}
-            </CommandItem>
-          )}
-          {matchingReviews.map((r) => (
-            <CommandItem
-              key={r.id}
-              value={`review ${r.id} ${r.title ?? ""} ${r.repo_full_name}`}
-              onSelect={() => go("/reviews/$id", { id: String(r.id) })}
-            >
-              <GitPullRequest />
-              <span className="truncate">
-                {r.title ?? `Review #${r.id}`}
-                <span className="ml-2 text-xs text-muted-foreground">{r.repo_full_name}</span>
-              </span>
-            </CommandItem>
-          ))}
-        </CommandGroup>
-        <CommandGroup heading="Actions">
+        {matchingReviews.length > 0 && (
+          <CommandGroup heading="Runs">
+            {matchingReviews.map((r) => (
+              <CommandItem
+                key={r.id}
+                value={`run ${r.id} ${r.title ?? ""} ${r.repo_full_name}`}
+                onSelect={() => go("/runs/$id", { id: String(r.id) })}
+              >
+                <Activity />
+                <span className="truncate">
+                  {r.title ?? `Run #${r.id}`}
+                  <span className="ml-2 text-label text-muted-foreground">{r.repo_full_name}</span>
+                </span>
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        )}
+        <CommandGroup heading="General">
           <CommandItem
             value="copy current url"
             onSelect={() => {

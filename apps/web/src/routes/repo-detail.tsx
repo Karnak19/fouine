@@ -235,7 +235,7 @@ export default function RepoDetailPage() {
             <>
               {running.length > 0 && (
                 <Link
-                  to="/reviews/$id"
+                  to="/runs/$id"
                   params={{ id: String(running[0].id) }}
                   className="text-ember-300 hover:text-ember-200"
                 >
@@ -245,7 +245,7 @@ export default function RepoDetailPage() {
               {running.length > 0 && failedPrs.length > 0 && " · "}
               {lastFailed && (
                 <Link
-                  to="/reviews/$id"
+                  to="/runs/$id"
                   params={{ id: String(lastFailed.id) }}
                   className="text-red-300 hover:text-red-200"
                 >
@@ -304,15 +304,15 @@ export default function RepoDetailPage() {
                     className={rowClass}
                     onClick={() =>
                       navigate({
-                        to: "/repos/$owner/$name/pr/$number",
-                        params: { owner, name, number: String(latest.pr_number) },
+                        to: "/runs",
+                        search: { repo: `${owner}/${name}`, pr: latest.pr_number },
                       })
                     }
                   >
                     <div className="flex w-16 shrink-0 items-center gap-1.5 sm:w-24">
                       <Link
-                        to="/repos/$owner/$name/pr/$number"
-                        params={{ owner, name, number: String(latest.pr_number) }}
+                        to="/runs"
+                        search={{ repo: `${owner}/${name}`, pr: latest.pr_number }}
                         onClick={stopRow}
                         className="font-mono text-sm text-zinc-200 hover:text-zinc-100 tabular-nums"
                       >
@@ -409,11 +409,11 @@ export default function RepoDetailPage() {
                 <li
                   key={r.id}
                   className={rowClass}
-                  onClick={() => navigate({ to: "/reviews/$id", params: { id: String(r.id) } })}
+                  onClick={() => navigate({ to: "/runs/$id", params: { id: String(r.id) } })}
                 >
                   <div className="w-16 shrink-0 sm:w-24">
                     <Link
-                      to="/reviews/$id"
+                      to="/runs/$id"
                       params={{ id: String(r.id) }}
                       onClick={stopRow}
                       className="font-mono text-sm text-zinc-200 hover:text-zinc-100 tabular-nums"
