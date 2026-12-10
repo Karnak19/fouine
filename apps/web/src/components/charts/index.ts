@@ -19,7 +19,14 @@ export {
 export { DonutChart, type DonutSlice } from "./donut-chart";
 export { RankedBars, type RankedBarRow } from "./ranked-bars";
 export { LineChart, type LinePoint, DOTS_UP_TO } from "./line-chart";
-export { SEVERITY_COLORS, TRIGGER_COLORS } from "./colors";
+export {
+  CATEGORY_COLORS,
+  foldCategories,
+  OTHER_COLOR,
+  SEVERITY_COLORS,
+  TRIGGER_COLORS,
+  type CategorySlice,
+} from "./colors";
 export { scaleMax } from "./scale";
 export { fillOf } from "./recharts-base";
 // Rows + column choices → chart props. Pure and shared by the chat tool card

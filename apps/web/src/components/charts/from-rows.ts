@@ -1,4 +1,4 @@
-import { TRIGGER_COLORS } from "./colors";
+import { foldCategories, OTHER, TRIGGER_COLORS } from "./colors";
 import type { BarChartBar, StackedBar } from "./bar-chart";
 import type { LinePoint } from "./line-chart";
 import type { MixBarItem } from "./mix-bar";
@@ -52,9 +52,8 @@ export function totalsByCategory(rows: Row[], x: string, y: string): Map<string,
 // everything else is summed into a single honest "N others" painted with the
 // last (zinc) entry — a fold, not a repeat.
 //
-// The fold's key carries a NUL so nothing a text column can hold will collide
-// with it: a series genuinely called "other" keeps its own hue.
-export const OTHER = "\u0000other";
+// The fold key lives in colors.ts with the palette; re-exported for callers.
+export { OTHER };
 
 export const seriesColor = (name: string, ranked: string[]) =>
   name === OTHER
@@ -141,27 +140,7 @@ export function mixFromRows(rows: Row[], labelCol: string, valueCol: string): Mi
     const key = label(r[labelCol]);
     totals.set(key, (totals.get(key) ?? 0) + num(r[valueCol]));
   }
-  const ordered = [...totals.entries()].sort((a, b) => b[1] - a[1]);
-  // When everything fits there is nothing to fold: a fifth slice keeps its own
-  // name on the last hue rather than becoming "1 others".
-  const keep = ordered.length <= TRIGGER_COLORS.length ? ordered.length : TRIGGER_COLORS.length - 1;
-  const head = ordered.slice(0, keep);
-  const tail = ordered.slice(keep);
-  const items = head.map(([key, count], i) => ({
-    key,
-    label: key,
-    count,
-    color: TRIGGER_COLORS[i]!,
-  }));
-  if (tail.length > 0) {
-    items.push({
-      key: OTHER,
-      label: `${tail.length} others`,
-      count: tail.reduce((s, [, v]) => s + v, 0),
-      color: TRIGGER_COLORS[TRIGGER_COLORS.length - 1]!,
-    });
-  }
-  return items.filter((i) => i.count > 0);
+  return foldCategories([...totals].map(([key, count]) => ({ key, count })));
 }
 
 // ---------------------------------------------------------------------------
