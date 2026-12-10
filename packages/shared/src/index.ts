@@ -69,8 +69,105 @@ export interface ReviewRow {
   finished_model: string | null;
   check_run_id: number | null;
   patch_id: string | null;
+  // The PR this run opened or updated: the implementer's PR for its issue, the
+  // improver's REVIEW.md proposal. Null for reviews and refines, for an
+  // implementer run that changed nothing, and for rows written before the
+  // column existed — so counts built on it only cover runs since then.
+  output_number: number | null;
+  output_url: string | null;
   created_at: number;
   completed_at: number | null;
+}
+
+// The four agents that share the reviews table, told apart by `trigger`.
+// Every PR-review trigger (opened/synchronize/reopened/ready_for_review/
+// command/retry, and the null of pre-column rows) is the reviewer. Mirror of
+// AGENT_SQL in apps/server/src/db.ts; see agentOf in ./agent.ts.
+export type AgentKind = "review" | "refine" | "implement" | "improve";
+
+// A run row tagged with its agent — what the inbox lists hand back.
+export interface AgentRunRow extends ReviewRow {
+  agent: AgentKind;
+}
+
+// Inbox "needs you": the newest run of its (repo, PR/issue, agent) that did
+// not succeed. `failed` = it failed and nothing ran after it; `stuck` = still
+// pending/running past the review timeout (the reconciler will fail it soon).
+// Retry by agent: review -> POST /reviews/:id/retry (now agent-aware, so that
+// route works for every agent), or the per-agent routes on /repos/:o/:n.
+export interface NeedsYouRow extends AgentRunRow {
+  reason: "failed" | "stuck";
+}
+
+// Inbox "what agents produced": a completed refine/implement/improve run, or a
+// completed review that posted at least one blocking finding.
+export interface ProducedRow extends AgentRunRow {
+  // Inline blocking findings this run posted (0 for the non-review agents).
+  blocking: number;
+  // Improver runs: the proposal PR body it wrote. Null otherwise, and null on
+  // improver runs from before proposals were recorded.
+  summary: string | null;
+}
+
+// One-line health over a window (the inbox uses 24h). Skipped rows excluded.
+export interface HealthSummary {
+  runs: number;
+  completed: number;
+  failed: number;
+  in_flight: number;
+  // completed / (completed + failed); null when neither happened.
+  success_rate: number | null;
+  cost: number;
+  // Seconds, over completed runs; null when none completed.
+  p95_duration: number | null;
+}
+
+export interface InboxResponse {
+  // pending/running and not yet past the stuck threshold, newest first.
+  active: AgentRunRow[];
+  needsYou: NeedsYouRow[];
+  produced: ProducedRow[];
+  health: HealthSummary;
+}
+
+// Per-repo health for the repos list: every registered repo, run or not.
+// "Last run" ignores skipped rows; the 7d counts exclude skipped too.
+export interface RepoHealthRow {
+  repo_full_name: string;
+  last_run_at: number | null;
+  last_status: string | null;
+  runs_7d: number;
+  failed_7d: number;
+  cost_7d: number;
+}
+
+// The closed loop, stage by stage, over a window (by run created_at). The
+// stages are counted independently: nothing links an issue back to the
+// finding it came from, so this is not a per-item funnel.
+export interface LoopStats {
+  // Inline findings posted (all severities), and the blocking subset.
+  findings: number;
+  blocking: number;
+  // Distinct issues with a completed refiner run.
+  refined: number;
+  // Distinct issues the implementer was started on (labelled ready or
+  // `/fouine implement`), any outcome.
+  implement_started: number;
+  // Distinct implementer PRs opened/updated, and how many of those merged
+  // (per pr_outcomes, written by the pull_request closed webhook). Only runs
+  // and merges recorded since those existed count.
+  prs_opened: number;
+  prs_merged: number;
+  // Distinct improver REVIEW.md proposal PRs, and how many merged. Same caveat.
+  proposals: number;
+  proposals_merged: number;
+}
+
+// A completed improver run with what it proposed.
+export interface ProposalRow extends ReviewRow {
+  // The proposal PR body (the improver's summary of what changed and why).
+  // Null when the run proposed nothing or predates proposal recording.
+  summary: string | null;
 }
 
 export interface FindingRow {
@@ -149,6 +246,10 @@ export interface TopCostRow {
   id: number;
   repo_full_name: string;
   pr_number: number;
+  // #171: enough to label the row without a second fetch.
+  title: string | null;
+  trigger: string | null;
+  created_at: number;
   cost: number;
   tokens: number | null;
   model: string | null;

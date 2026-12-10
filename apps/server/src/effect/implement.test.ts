@@ -58,6 +58,7 @@ function makeLayer(
     pushedBranch: undefined as string | undefined,
     createdPr: undefined as { title: string; head: string; base: string; body: string } | undefined,
     comments: [] as { issueNumber: number; body: string }[],
+    output: undefined as { number: number; url: string } | undefined,
   };
 
   const db = Layer.succeed(DbService, {
@@ -70,6 +71,8 @@ function makeLayer(
     setRunning: () => Effect.void,
     setSession: () => Effect.void,
     complete: () => Effect.sync(() => void calls.completed++),
+    setOutput: (_id: number, number: number, url: string) =>
+      Effect.sync(() => void (calls.output = { number, url })),
     fail: (_id: number, error: string) => Effect.sync(() => void calls.failed.push(error)),
     status: () => Effect.succeed("running"),
   } as unknown as DbService);
@@ -149,6 +152,8 @@ test("happy path implements, commits, pushes and opens a PR", async () => {
   expect(calls.createdPr?.body).toContain("did the thing");
   const opened = calls.comments.find((c) => c.body.includes("Opened"));
   expect(opened?.body).toContain("https://github.com/acme/widget/pull/99");
+  // The opened PR is recorded on the run, for the dashboard's closed loop.
+  expect(calls.output).toEqual({ number: 99, url: "https://github.com/acme/widget/pull/99" });
 });
 
 test("no diff posts a comment and completes without pushing", async () => {
@@ -159,6 +164,7 @@ test("no diff posts a comment and completes without pushing", async () => {
   expect(calls.committed).toBe(false);
   expect(calls.pushed).toBe(false);
   expect(calls.createdPr).toBeUndefined();
+  expect(calls.output).toBeUndefined();
   const comment = calls.comments.find((c) => c.body.includes("didn't change anything"));
   expect(comment?.body).toContain("did the thing");
 });
@@ -176,6 +182,7 @@ test("an existing remote branch and open PR get a follow-up commit instead of a 
   expect(followUp?.issueNumber).toBe(55);
   const opened = calls.comments.find((c) => c.body.includes("Opened"));
   expect(opened?.body).toContain("https://github.com/acme/widget/pull/55");
+  expect(calls.output).toEqual({ number: 55, url: "https://github.com/acme/widget/pull/55" });
 });
 
 test("a runReview failure fails the run and never pushes", async () => {

@@ -1,13 +1,19 @@
 import { Database } from "bun:sqlite";
 import { config } from "~/config";
 import type {
+  AgentRunRow,
   AgentStatsRow,
   DailyStatsRow,
   FindingRow,
   FindingsDailyRow,
+  LoopStats,
   ModelStatsRow,
+  NeedsYouRow,
+  ProducedRow,
   ProjectStatsRow,
+  ProposalRow,
   ReliabilityRow,
+  RepoHealthRow,
   RepoRow,
   ReviewRow,
   SeverityStatsRow,
@@ -20,13 +26,19 @@ import type {
 // The row shapes the dashboard also sees live in @fouine/shared — re-exported
 // here so `~/db` stays the server's single import point for them.
 export type {
+  AgentRunRow,
   AgentStatsRow,
   DailyStatsRow,
   FindingRow,
   FindingsDailyRow,
+  LoopStats,
   ModelStatsRow,
+  NeedsYouRow,
+  ProducedRow,
   ProjectStatsRow,
+  ProposalRow,
   ReliabilityRow,
+  RepoHealthRow,
   RepoRow,
   ReviewRow,
   SeverityStatsRow,
@@ -74,6 +86,7 @@ db.exec(`
   -- reasoning, this has the verdict — so the dashboard can render the review and
   -- trend findings (volume, severity mix) the way it already trends cost/tokens.
   --   kind: 'inline' (pinned finding) | 'summary' (post_review body) | 'comment' (post_comment)
+  --         | 'proposal' (improver's REVIEW.md proposal PR body; path/line null)
   --   severity: the finding's tag — 'blocking' | 'nit' | 'question' — inline only, else null
   --   event: COMMENT | APPROVE | REQUEST_CHANGES — summary rows only, else null
   CREATE TABLE IF NOT EXISTS findings (
@@ -167,8 +180,18 @@ for (const def of [
   "patch_id TEXT",
   "attempt INTEGER NOT NULL DEFAULT 0",
   "finished_model TEXT",
+  "output_number INTEGER",
+  "output_url TEXT",
 ])
   addColumn("reviews", def);
+// output_number / output_url: the PR an implementer or improver run opened or
+// updated (implementer: its issue's PR; improver: the REVIEW.md proposal).
+// Null for every other agent, for an implementer run that changed nothing, and
+// for rows from before the columns existed. Whether that PR merged lives in
+// pr_outcomes below, joined on (repo, output_number) — hence the index.
+db.exec(
+  "CREATE INDEX IF NOT EXISTS idx_reviews_output ON reviews(repo_full_name, output_number)",
+);
 // repos.enabled is opt-in: a repo the GitHub App can see is auto-inserted
 // disabled (repos.upsert forces enabled=0 on first sight), and reviews only run
 // once it's enabled in the dashboard. Existing rows keep whatever they were set
@@ -228,6 +251,22 @@ db.exec(`
     head_sha          TEXT NOT NULL,
     armed_by          TEXT NOT NULL,
     armed_at          INTEGER NOT NULL DEFAULT (unixepoch()),
+    UNIQUE(repo_full_name, pr_number)
+  );
+`);
+
+// pr_outcomes: how a PR ended, from the pull_request `closed` webhook — one row
+// per (repo, PR), merged 0/1 plus when. Its own table, not merge_arms (that row
+// is deleted on close) and not reviews (a PR has many runs, and an implementer
+// PR's outcome belongs to the PR). A `reopened` PR drops its row, so a row
+// always means "closed right now". Only PRs closed after this table existed
+// are known: there is no backfill.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS pr_outcomes (
+    repo_full_name TEXT NOT NULL,
+    pr_number      INTEGER NOT NULL,
+    merged         INTEGER NOT NULL,
+    closed_at      INTEGER NOT NULL DEFAULT (unixepoch()),
     UNIQUE(repo_full_name, pr_number)
   );
 `);
@@ -355,6 +394,15 @@ const PUBLIC_REVIEW_RUN = `reviews.status = 'completed'
   AND reviews.pr_number > 0
   AND (reviews.trigger IS NULL OR reviews.trigger NOT IN ('improve', 'refine', 'implement'))`;
 
+// Which agent a row belongs to — the SQL twin of agentOf in
+// @fouine/shared/agent. `alias` qualifies the column for self-joins.
+const agentSql = (alias = "reviews") =>
+  `CASE WHEN ${alias}.trigger IN ('improve', 'refine', 'implement') THEN ${alias}.trigger ELSE 'review' END`;
+
+// Window + repo guards for the inbox/loop statements. A type alias for the same
+// reason as StatsFilter (bun:sqlite's binding constraint).
+export type WindowFilter = { $from: number | null; $to: number | null; $repo: string | null };
+
 export const reviews = {
   insert: db.prepare<
     ReviewRow,
@@ -416,9 +464,19 @@ export const reviews = {
   // there was nothing new" is part of that history. $status filters to one
   // status on demand, `skipped` included; $trigger does the same for the run's
   // cause (opened/refine/implement/…), so the Agent views can scope to one.
+  // $agent scopes to one agent across all its triggers (review = every PR
+  // trigger), $pr to one PR/issue number, and $before is a keyset cursor
+  // (id < $before) for paging past $limit.
   recent: db.prepare<
     ReviewRow,
-    StatsFilter & { $status: string | null; $trigger: string | null; $limit: number }
+    StatsFilter & {
+      $status: string | null;
+      $trigger: string | null;
+      $agent: string | null;
+      $pr: number | null;
+      $before: number | null;
+      $limit: number;
+    }
   >(
     `SELECT * FROM reviews
      WHERE ($from IS NULL OR created_at >= $from)
@@ -427,7 +485,132 @@ export const reviews = {
        AND ($model IS NULL OR model = $model)
        AND ($status IS NULL OR status = $status)
        AND ($trigger IS NULL OR trigger = $trigger)
+       AND ($agent IS NULL OR ${agentSql()} = $agent)
+       AND ($pr IS NULL OR pr_number = $pr)
+       AND ($before IS NULL OR id < $before)
      ORDER BY id DESC LIMIT $limit`,
+  ),
+  // The PR an implementer/improver run opened or updated. See the column note.
+  setOutput: db.prepare<null, { $id: number; $number: number; $url: string }>(
+    "UPDATE reviews SET output_number = $number, output_url = $url WHERE id = $id",
+  ),
+
+  // ── Inbox ───────────────────────────────────────────────────────────────
+  // In flight and not yet past $stuck (older ones are listed as needsYou).
+  active: db.prepare<AgentRunRow, { $repo: string | null; $stuck: number }>(
+    `SELECT *, ${agentSql()} AS agent FROM reviews
+     WHERE status IN ('pending', 'running') AND created_at >= $stuck
+       AND ($repo IS NULL OR repo_full_name = $repo)
+     ORDER BY id DESC LIMIT 50`,
+  ),
+  // The newest run of each (repo, PR/issue, agent) when it didn't succeed:
+  // failed, or still in flight past $stuck. Any later run of the same key —
+  // success, skip, another failure, or one in flight — supersedes it, so a
+  // retried-and-fixed failure drops out and only the latest failure shows.
+  // The improver's rows all carry pr_number 0, so it keys per repo.
+  needsYou: db.prepare<NeedsYouRow, { $repo: string | null; $since: number; $stuck: number }>(
+    `SELECT r.*, ${agentSql("r")} AS agent,
+            CASE WHEN r.status = 'failed' THEN 'failed' ELSE 'stuck' END AS reason
+     FROM reviews r
+     WHERE r.created_at >= $since
+       AND (r.status = 'failed' OR (r.status IN ('pending', 'running') AND r.created_at < $stuck))
+       AND ($repo IS NULL OR r.repo_full_name = $repo)
+       AND NOT EXISTS (
+         SELECT 1 FROM reviews n
+         WHERE n.repo_full_name = r.repo_full_name AND n.pr_number = r.pr_number
+           AND ${agentSql("n")} = ${agentSql("r")} AND n.id > r.id)
+     ORDER BY r.id DESC LIMIT 50`,
+  ),
+  // What the agents produced: completed refine/implement/improve runs, plus
+  // completed reviews that posted a blocking finding. Newest finish first.
+  produced: db.prepare<ProducedRow, { $repo: string | null; $since: number; $limit: number }>(
+    `SELECT r.*, ${agentSql("r")} AS agent,
+            (SELECT COUNT(*) FROM findings f
+             WHERE f.review_id = r.id AND f.kind = 'inline' AND f.severity = 'blocking') AS blocking,
+            (SELECT f.body FROM findings f
+             WHERE f.review_id = r.id AND f.kind = 'proposal' ORDER BY f.id DESC LIMIT 1) AS summary
+     FROM reviews r
+     WHERE r.status = 'completed' AND r.created_at >= $since
+       AND ($repo IS NULL OR r.repo_full_name = $repo)
+       AND (r.trigger IN ('refine', 'implement', 'improve')
+            OR EXISTS (SELECT 1 FROM findings f
+                       WHERE f.review_id = r.id AND f.kind = 'inline' AND f.severity = 'blocking'))
+     ORDER BY COALESCE(r.completed_at, r.created_at) DESC, r.id DESC
+     LIMIT $limit`,
+  ),
+  // Counts behind the one-line health. Skips are bookkeeping, not runs.
+  health: db.prepare<
+    { runs: number; completed: number; failed: number; in_flight: number; cost: number },
+    WindowFilter
+  >(
+    `SELECT COUNT(*) AS runs,
+            COUNT(*) FILTER (WHERE status = 'completed') AS completed,
+            COUNT(*) FILTER (WHERE status = 'failed') AS failed,
+            COUNT(*) FILTER (WHERE status IN ('pending', 'running')) AS in_flight,
+            COALESCE(SUM(cost), 0) AS cost
+     FROM reviews
+     WHERE status <> 'skipped'
+       AND ($from IS NULL OR created_at >= $from)
+       AND ($to IS NULL OR created_at < $to)
+       AND ($repo IS NULL OR repo_full_name = $repo)`,
+  ),
+  // Per-repo health for the repos list: every registered repo, its last
+  // non-skipped run, and 7-day counts from $since. Correlated subqueries ride
+  // idx_reviews_repo_pr; fine at a handful of repos.
+  repoHealth: db.prepare<RepoHealthRow, { $since: number }>(
+    `SELECT repos.full_name AS repo_full_name,
+            last.created_at AS last_run_at, last.status AS last_status,
+            (SELECT COUNT(*) FROM reviews r WHERE r.repo_full_name = repos.full_name
+               AND r.status <> 'skipped' AND r.created_at >= $since) AS runs_7d,
+            (SELECT COUNT(*) FROM reviews r WHERE r.repo_full_name = repos.full_name
+               AND r.status = 'failed' AND r.created_at >= $since) AS failed_7d,
+            (SELECT COALESCE(SUM(r.cost), 0) FROM reviews r WHERE r.repo_full_name = repos.full_name
+               AND r.status <> 'skipped' AND r.created_at >= $since) AS cost_7d
+     FROM repos
+     LEFT JOIN reviews last ON last.id = (
+       SELECT MAX(id) FROM reviews WHERE repo_full_name = repos.full_name AND status <> 'skipped')
+     ORDER BY last.id IS NULL, last.id DESC, repos.full_name`,
+  ),
+  // The closed loop's stages over a window. Each stage counts on its own —
+  // see LoopStats in @fouine/shared for why this is not a linked funnel.
+  // Findings are scoped by their review's date, like bySeverity.
+  loop: db.prepare<LoopStats, WindowFilter>(
+    `WITH w AS (
+       SELECT * FROM reviews
+       WHERE ($from IS NULL OR created_at >= $from)
+         AND ($to IS NULL OR created_at < $to)
+         AND ($repo IS NULL OR repo_full_name = $repo))
+     SELECT
+       (SELECT COUNT(*) FROM findings f JOIN w ON f.review_id = w.id
+        WHERE f.kind = 'inline' AND f.severity IS NOT NULL) AS findings,
+       (SELECT COUNT(*) FROM findings f JOIN w ON f.review_id = w.id
+        WHERE f.kind = 'inline' AND f.severity = 'blocking') AS blocking,
+       (SELECT COUNT(*) FROM (SELECT DISTINCT repo_full_name, pr_number FROM w
+        WHERE trigger = 'refine' AND status = 'completed')) AS refined,
+       (SELECT COUNT(*) FROM (SELECT DISTINCT repo_full_name, pr_number FROM w
+        WHERE trigger = 'implement' AND status <> 'skipped')) AS implement_started,
+       (SELECT COUNT(*) FROM (SELECT DISTINCT repo_full_name, output_number FROM w
+        WHERE trigger = 'implement' AND output_number IS NOT NULL)) AS prs_opened,
+       (SELECT COUNT(*) FROM (SELECT DISTINCT w.repo_full_name, w.output_number FROM w
+        JOIN pr_outcomes o ON o.repo_full_name = w.repo_full_name AND o.pr_number = w.output_number
+        WHERE w.trigger = 'implement' AND o.merged = 1)) AS prs_merged,
+       (SELECT COUNT(*) FROM (SELECT DISTINCT repo_full_name, output_number FROM w
+        WHERE trigger = 'improve' AND output_number IS NOT NULL)) AS proposals,
+       (SELECT COUNT(*) FROM (SELECT DISTINCT w.repo_full_name, w.output_number FROM w
+        JOIN pr_outcomes o ON o.repo_full_name = w.repo_full_name AND o.pr_number = w.output_number
+        WHERE w.trigger = 'improve' AND o.merged = 1)) AS proposals_merged`,
+  ),
+  // Completed improver runs with the proposal they wrote (newest first).
+  proposals: db.prepare<ProposalRow, WindowFilter & { $limit: number }>(
+    `SELECT r.*,
+            (SELECT f.body FROM findings f
+             WHERE f.review_id = r.id AND f.kind = 'proposal' ORDER BY f.id DESC LIMIT 1) AS summary
+     FROM reviews r
+     WHERE r.trigger = 'improve' AND r.status = 'completed'
+       AND ($from IS NULL OR r.created_at >= $from)
+       AND ($to IS NULL OR r.created_at < $to)
+       AND ($repo IS NULL OR r.repo_full_name = $repo)
+     ORDER BY r.id DESC LIMIT $limit`,
   ),
   byRepo: db.prepare<ReviewRow, { $repo: string; $limit: number }>(
     "SELECT * FROM reviews WHERE repo_full_name = $repo ORDER BY id DESC LIMIT $limit",
@@ -651,7 +834,7 @@ export const reviews = {
   // The most expensive reviews. A skip costs nothing, but exclude it explicitly
   // rather than leaning on `cost IS NOT NULL` staying that way.
   topCost: db.prepare<TopCostRow, StatsFilter>(
-    `SELECT id, repo_full_name, pr_number, cost, tokens, model
+    `SELECT id, repo_full_name, pr_number, title, trigger, created_at, cost, tokens, model
      FROM reviews
      WHERE cost IS NOT NULL AND status <> 'skipped'
        AND ($from IS NULL OR created_at >= $from)
@@ -884,6 +1067,30 @@ export const mergeArms = {
   // without the closed webhook firing, e.g. the app was uninstalled mid-flight).
   sweepStale: db.prepare<null, { $before: number }>(
     "DELETE FROM merge_arms WHERE armed_at < $before",
+  ),
+};
+
+export interface PrOutcomeRow {
+  repo_full_name: string;
+  pr_number: number;
+  merged: number;
+  closed_at: number;
+}
+
+export const prOutcomes = {
+  // A PR closed (merged or not). Re-closing after a reopen replaces the row.
+  record: db.prepare<null, { $repo: string; $pr: number; $merged: number }>(
+    `INSERT INTO pr_outcomes (repo_full_name, pr_number, merged)
+     VALUES ($repo, $pr, $merged)
+     ON CONFLICT(repo_full_name, pr_number) DO UPDATE SET
+       merged = excluded.merged, closed_at = unixepoch()`,
+  ),
+  // Reopened: it has no outcome any more.
+  clear: db.prepare<null, { $repo: string; $pr: number }>(
+    "DELETE FROM pr_outcomes WHERE repo_full_name = $repo AND pr_number = $pr",
+  ),
+  get: db.prepare<PrOutcomeRow, { $repo: string; $pr: number }>(
+    "SELECT * FROM pr_outcomes WHERE repo_full_name = $repo AND pr_number = $pr",
   ),
 };
 

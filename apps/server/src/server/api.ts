@@ -36,6 +36,7 @@ import {
   MAX_SQL_CHARS,
 } from "@fouine/shared/build-catalog";
 import { normalizeModelList } from "@fouine/shared/model-list";
+import { agentOf } from "@fouine/shared/agent";
 import type { UIMessage } from "ai";
 
 // SSE event ids — monotonically increasing per boot, so reconnects can resume
@@ -291,9 +292,43 @@ const reviewsQuery = t.Composite([
         t.Literal("improve"),
       ]),
     ),
+    // One agent across all its triggers: `review` is every PR trigger.
+    agent: t.Optional(
+      t.Union([t.Literal("review"), t.Literal("refine"), t.Literal("implement"), t.Literal("improve")]),
+    ),
+    // One PR (or issue, for refine/implement) number. Combine with repo.
+    pr: t.Optional(t.Numeric({ minimum: 0 })),
+    // Keyset cursor: only rows with id < before. Pass the last id you got.
+    before: t.Optional(t.Numeric({ minimum: 1 })),
     limit: t.Optional(t.Numeric({ minimum: 1, maximum: 1000 })),
   }),
 ]);
+
+// Inbox windows. A run in flight longer than the review timeout is past the
+// watchdog's ceiling, so it's listed as stuck rather than active (the
+// reconciler fails it for real 15 minutes later). Failures older than
+// NEEDS_YOU_DAYS stop nagging; "produced" looks back PRODUCED_DAYS.
+const NEEDS_YOU_DAYS = 14;
+const PRODUCED_DAYS = 7;
+const PRODUCED_LIMIT = 30;
+
+// Window-only filter for the loop/proposals/health statements: same range
+// parsing as /stats, minus the model guard they don't take.
+function windowFilter(query: Record<string, unknown>) {
+  const f = statsFilter(query);
+  return { $from: f.$from, $to: f.$to, $repo: f.$repo };
+}
+
+function healthSummary(f: { $from: number | null; $to: number | null; $repo: string | null }) {
+  const h = reviews.health.get(f)!;
+  const p95 = reviews.latencyP95.get({ ...f, $model: null })?.d ?? null;
+  const settled = h.completed + h.failed;
+  return {
+    ...h,
+    success_rate: settled === 0 ? null : h.completed / settled,
+    p95_duration: p95,
+  };
+}
 
 export const apiRoutes = new Elysia({ prefix: "/api" })
   // Server-Sent Events stream. Scope = ?repo=owner/name (server-side filter,
@@ -619,6 +654,12 @@ export const apiRoutes = new Elysia({ prefix: "/api" })
     return { ok: true };
   })
 
+  // Per-repo health for the repos list: last run (status + time), and runs,
+  // failures and cost over the last 7 days. Fixed window, no params.
+  .get("/repos/health", () =>
+    reviews.repoHealth.all({ $since: Math.floor(Date.now() / 1000) - 7 * DAY_SECONDS }),
+  )
+
   .get("/repos/:owner/:name/reviews", ({ params }) => {
     const full = `${params.owner}/${params.name}`;
     return reviews.byRepo.all({ $repo: full, $limit: 200 });
@@ -640,6 +681,9 @@ export const apiRoutes = new Elysia({ prefix: "/api" })
         ...statsFilter(query),
         $status: query.status ?? null,
         $trigger: query.trigger ?? null,
+        $agent: query.agent ?? null,
+        $pr: query.pr ?? null,
+        $before: query.before ?? null,
         $limit: query.limit ?? 100,
       });
     },
@@ -678,6 +722,46 @@ export const apiRoutes = new Elysia({ prefix: "/api" })
     "/agents",
     ({ query }) => ({ agents: reviews.agents.all(statsFilter(query)) }),
     { query: statsQuery },
+  )
+
+  // The closed loop, stage by stage. Same range/repo filters as /agents
+  // (range defaults to all-time when absent, like /stats).
+  .get("/agents/loop", ({ query }) => reviews.loop.get(windowFilter(query))!, {
+    query: statsQuery,
+  })
+
+  // What the improver proposed for REVIEW.md, newest first.
+  .get(
+    "/agents/proposals",
+    ({ query }) => reviews.proposals.all({ ...windowFilter(query), $limit: query.limit ?? 50 }),
+    {
+      query: t.Composite([
+        statsQuery,
+        t.Object({ limit: t.Optional(t.Numeric({ minimum: 1, maximum: 500 })) }),
+      ]),
+    },
+  )
+
+  // The home screen in one call: what's running, what needs a human, what the
+  // agents produced lately, and a 24h health line. ?repo= scopes all four.
+  .get(
+    "/inbox",
+    ({ query }) => {
+      const now = Math.floor(Date.now() / 1000);
+      const $repo = str(query.repo);
+      const $stuck = now - Math.ceil(config.review.timeoutMs / 1000);
+      return {
+        active: reviews.active.all({ $repo, $stuck }),
+        needsYou: reviews.needsYou.all({ $repo, $since: now - NEEDS_YOU_DAYS * DAY_SECONDS, $stuck }),
+        produced: reviews.produced.all({
+          $repo,
+          $since: now - PRODUCED_DAYS * DAY_SECONDS,
+          $limit: PRODUCED_LIMIT,
+        }),
+        health: healthSummary({ $from: now - DAY_SECONDS, $to: null, $repo }),
+      };
+    },
+    { query: t.Object({ repo: t.Optional(t.String()) }) },
   )
 
   // The chart panels live on their own route rather than being folded into
@@ -752,6 +836,30 @@ export const apiRoutes = new Elysia({ prefix: "/api" })
     if (!r) return new Response("Not found", { status: 404 });
     const repo = repos.get.get({ $full_name: r.repo_full_name });
     if (!repo) return new Response("repo not found", { status: 404 });
+    // Agent-aware, so the inbox can retry any failed run through this one
+    // route: refine/implement rows carry an ISSUE number (fetchPRInfo on it
+    // would fail or, worse, review an unrelated PR), and the improver has none.
+    const agent = agentOf(r.trigger);
+    if (agent === "refine" || agent === "implement") {
+      const target = {
+        repoFullName: r.repo_full_name,
+        installationId: repo.installation_id,
+        issueNumber: r.pr_number,
+        issueTitle: r.title ?? `Issue #${r.pr_number}`,
+      };
+      (agent === "refine" ? runRefine(target) : runImplement(target)).catch((err) =>
+        log.error("retry failed", { review: r.id, error: String(err) }),
+      );
+      set.status = 202;
+      return { ok: true };
+    }
+    if (agent === "improve") {
+      runImproverForRepo(r.repo_full_name, true).catch((err) =>
+        log.error("retry failed", { review: r.id, error: String(err) }),
+      );
+      set.status = 202;
+      return { ok: true };
+    }
     try {
       const octokit = await getInstallationOctokit(repo.installation_id);
       const pr = await fetchPRInfo(octokit, repo.installation_id, r.repo_full_name, r.pr_number);

@@ -6,7 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./build-catalog": "./src/build-catalog.ts",
-    "./model-list": "./src/model-list.ts"
+    "./model-list": "./src/model-list.ts",
+    "./agent": "./src/agent.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

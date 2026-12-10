@@ -167,6 +167,7 @@ export function implementPipeline(
         }).pipe(Effect.map((res) => res.data[0]));
 
         let url: string;
+        let prNumber: number;
         if (existing) {
           yield* gh.createIssueComment(
             octokit,
@@ -176,6 +177,7 @@ export function implementPipeline(
             `🦡 Pushed another commit for #${target.issueNumber}:\n\n${summary}`,
           );
           url = existing.html_url;
+          prNumber = existing.number;
         } else {
           const body = [
             summary,
@@ -198,7 +200,9 @@ export function implementPipeline(
             catch: (cause) => new GitHubError({ op: "pulls.create", cause }),
           });
           url = created.data.html_url;
+          prNumber = created.data.number;
         }
+        yield* db.setOutput(id, prNumber, url);
 
         yield* gh.createIssueComment(
           octokit,

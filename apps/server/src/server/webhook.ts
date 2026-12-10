@@ -12,7 +12,7 @@ import {
 import type { PullRequestInfo } from "~/review/types";
 import { publishWebhook, upsertRepoAndPublish } from "~/server/events";
 import { log } from "~/server/log";
-import { mergeArms, repos, reviews } from "~/db";
+import { mergeArms, prOutcomes, repos, reviews } from "~/db";
 import {
   resolveAutoMerge,
   resolveAutoReady,
@@ -321,6 +321,7 @@ export function registerHandlers(): void {
           title: string;
           body?: string;
           draft?: boolean;
+          merged?: boolean;
           head: { ref: string; sha: string };
           base: { ref: string; sha: string };
         };
@@ -341,6 +342,17 @@ export function registerHandlers(): void {
       if (mergeArms.get.get({ $repo: fullName, $pr: number })) {
         mergeArms.disarm.run({ $repo: fullName, $pr: number });
       }
+      // Closed loop: how the PR ended, for the Agents screen's "merged" step.
+      // Recorded for every PR, not just fouine's: the loop query joins it to
+      // the runs that opened that PR, and any other row is harmless.
+      prOutcomes.record.run({
+        $repo: fullName,
+        $pr: number,
+        $merged: payload.pull_request.merged ? 1 : 0,
+      });
+    }
+    if (payload.action === "reopened") {
+      prOutcomes.clear.run({ $repo: fullName, $pr: number });
     }
 
     if (!HANDLED_ACTIONS.has(payload.action)) {

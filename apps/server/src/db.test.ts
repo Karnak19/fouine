@@ -76,6 +76,9 @@ test("review lifecycle: pending -> running -> completed", () => {
     $model: null,
     $status: null,
     $trigger: null,
+    $agent: null,
+    $pr: null,
+    $before: null,
     $limit: 10,
   });
   const target = recent.find((r) => r.id === row.id);
@@ -334,7 +337,7 @@ test("stats filters narrow by repo, model and date", () => {
   expect(reviews.triggers.all(none).length).toBeGreaterThan(0);
   expect(reviews.topCost.all(none).length).toBeGreaterThan(0);
   expect(
-    reviews.recent.all({ ...none, $status: "completed", $trigger: null, $limit: 5 }).every((r) => r.status === "completed"),
+    reviews.recent.all({ ...none, $status: "completed", $trigger: null, $agent: null, $pr: null, $before: null, $limit: 5 }).every((r) => r.status === "completed"),
   ).toBe(true);
 
   // The model dropdown must not shrink when a filter is applied: it takes no
@@ -501,6 +504,9 @@ test("skipped rows are excluded from every aggregate", () => {
     $repo: full,
     $status: "skipped",
     $trigger: null,
+    $agent: null,
+    $pr: null,
+    $before: null,
     $limit: 50,
   });
   expect(skippedOnly.length).toBe(4);
@@ -811,6 +817,9 @@ test("reviews.recent filters by trigger, and an omitted trigger changes nothing"
     $model: null,
     $status: null,
     $trigger: null,
+    $agent: null,
+    $pr: null,
+    $before: null,
     $limit: 50,
   };
 
