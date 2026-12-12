@@ -16,7 +16,6 @@ import { cn } from "@/lib/utils";
 // blocking count under the time, and the output shrinks to a 44px icon target.
 
 const CELL = "shrink-0 text-label tabular-nums text-zinc-500";
-const DASH = <span className="text-zinc-700">—</span>;
 
 /** The thing a run produced, as a noun with its number, and where it lives. */
 function outputOf(r: ProducedRow): { label: string; href: string } | null {
@@ -95,12 +94,10 @@ function ProducedItem({ r }: { r: ProducedRow }) {
           </a>
         ) : (
           // Same footprint as the link, so the time column stays aligned.
-          <span className={cn(CELL, "size-11 -my-2 sm:my-0 sm:size-auto sm:w-28")}>
-            <span className="hidden sm:inline">{DASH}</span>
-          </span>
+          <span className={cn(CELL, "size-11 -my-2 sm:my-0 sm:size-auto sm:w-28")} />
         )}
         <span className={cn(CELL, "hidden w-20 text-right sm:block")}>
-          {r.blocking > 0 ? <span className="text-red-300/90">{r.blocking} blocking</span> : DASH}
+          {r.blocking > 0 ? <span className="text-red-300/90">{r.blocking} blocking</span> : null}
         </span>
         <span className="flex w-14 shrink-0 flex-col items-end">
           <time
