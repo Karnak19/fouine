@@ -375,16 +375,10 @@ export default function BuildPage() {
           placeholder={
             refining ? "Add a cost-per-repo table, drop the status chart…" : "Reviews per day this month and the five most expensive PRs"
           }
-          className="min-h-[4.5rem] resize-none text-body"
+          className="min-h-[4.5rem] resize-none"
         />
         <div className="flex flex-wrap items-center gap-2">
-          {/* Disabled is neutral, not a dimmed ember: an empty prompt must not
-              look like a primary action that is merely faded. */}
-          <Button
-            type="submit"
-            disabled={!canSend}
-            className="disabled:bg-zinc-800 disabled:text-zinc-500 disabled:opacity-100"
-          >
+          <Button type="submit" disabled={!canSend}>
             {busy && <Loader2 size={15} aria-hidden className="animate-spin motion-reduce:hidden" />}
             {busy ? (refining ? "Refining…" : "Building…") : refining ? "Refine" : "Build"}
           </Button>

@@ -14,7 +14,11 @@ export function duration(start: number, end: number | null): string {
   const secs = Math.floor((end ?? Date.now() / 1000) - start);
   if (secs < 60) return `${secs}s`;
   const m = Math.floor(secs / 60);
-  return `${m}m ${secs % 60}s`;
+  if (m < 60) return `${m}m ${secs % 60}s`;
+  // Past an hour the seconds are noise, and "3375m 32s" overflows a row cell.
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ${m % 60}m`;
+  return `${Math.floor(h / 24)}d ${h % 24}h`;
 }
 
 const TRIGGER_LABELS: Record<string, string> = {

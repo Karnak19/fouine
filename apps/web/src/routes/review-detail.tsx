@@ -354,7 +354,8 @@ export default function ReviewDetailPage() {
         ) : others.length === 0 ? (
           <EmptyState compact framed={false} title="This is the only run" hint={ref ? `Nothing else has run on ${ref}.` : undefined} />
         ) : (
-          <RunList runs={others} keyboard={false} />
+          // Hopping between runs of one PR keeps the original Back target.
+          <RunList runs={others} keyboard={false} search={back.to === "/runs" ? undefined : { from: back.to }} />
         )}
       </Panel>
     </div>
@@ -437,15 +438,12 @@ function Elapsed({ start, end }: { start: number; end: number | null }) {
 /** An outline button that's really a link off-site. */
 function LinkButton({ href, icon, children }: { href: string; icon: ReactNode; children: ReactNode }) {
   return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noreferrer"
-      className="inline-flex h-8 items-center justify-center gap-2 rounded-md border border-zinc-700 px-3 text-sm font-medium text-zinc-200 transition-colors hover:bg-zinc-800 focus-ring"
-    >
-      {icon}
-      {children}
-    </a>
+    <Button asChild variant="outline" size="sm">
+      <a href={href} target="_blank" rel="noreferrer">
+        {icon}
+        {children}
+      </a>
+    </Button>
   );
 }
 

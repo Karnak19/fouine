@@ -49,7 +49,7 @@ export function RunGroups({
   hideAgent,
 }: {
   runs: ReviewRow[];
-  /** Omit to drop the action column (narrow screens). */
+  /** Per-row inline action (sm and up; RunRow hides the column on phones). */
   actionFor?: (run: ReviewRow) => ReactNode;
   onRetry: (run: ReviewRow) => void;
   hideAgent?: boolean;

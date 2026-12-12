@@ -235,6 +235,8 @@ Gently rounded rects throughout: containers, cards, and panels at 8px (`rounded-
 
 - **Naming:** the action that runs a failed run again is **Retry**, everywhere (button, `r` hotkey, toasts). Not "Re-run".
 - **Variant budget:** primary (one per surface), outline (Retry, secondary actions), ghost (icon and nav-adjacent), destructive (Stop only). Nothing else.
+- **Disabled:** a muted look of its own, not half opacity: primary and destructive drop to a raised neutral fill (`zinc-800`) with quiet `zinc-500` text, so a disabled primary carries no ember; outline and ghost dim their text to `zinc-600`. Screens never restyle disabled locally.
+- **As a link:** `<Button asChild>` around a router `<Link>` or an `<a>` for actions that navigate (Open on GitHub, All repos). Never hand-roll button classes on an anchor.
 
 ### Chips (`components/status.tsx`)
 - **StatusPill** `{status, label?, size?: "sm"|"md"}` — the single way to draw a run status: fully round, dot + label (`px-2 py-0.5`, 12px medium, tabular, inset ring). Running = ember wash + breathing dot; completed = emerald; failed = red; skipped = sky, muted; pending = zinc. `StatusDot {status}` is the bare 6px dot with an accessible name. `ui/badge` now delegates here.
@@ -252,7 +254,7 @@ Gently rounded rects throughout: containers, cards, and panels at 8px (`rounded-
 `StatStrip {cols?}` holds `Stat`s in one container; cells are divided by hairlines that stay continuous however the grid wraps (2 columns on a phone). Labels have a fixed height so values share a baseline.
 
 ### Run rows (`components/run-row.tsx`)
-`RunRow` / `RunList` are the only run row. Fixed cells in fixed order: status (6.5rem) · repo#PR + title · agent · model · cost · duration (ticks while running) · time-ago · inline action. Model drops below lg, cost and duration below md, agent below sm; status, identity and time never drop. Missing values render a quiet dash so edges stay aligned. Keyboard: j/k (then ↑/↓) select and focus the row, Enter opens, `r` retries a failed row; the selected row takes the hover fill plus an inset ember focus ring.
+`RunRow` / `RunList` are the only run row. Fixed cells in fixed order: status (6rem, `STATUS_COL`) · repo#PR + title · agent · model · cost · duration (ticks while running) · time-ago · inline action. Model drops below lg, cost and duration below md. Below sm the row stacks instead of squeezing: status dot + title, then repo#PR · agent · time as a meta line, and the action column goes (phones retry from the run page). A missing model or duration renders a quiet dash so edges stay aligned; a missing cost leaves its cell empty. Lists on one page that should line up (the Inbox's Running now and Needs you) all pass `actionFor`, returning null where there is no action, so they reserve the same column. `search` (e.g. `{ from: "/" }`) rides on every row link so the run page's Back returns to the list it came from. Keyboard: j/k (then ↑/↓) select and focus the row, Enter opens, `r` retries a failed row; the selected row takes the hover fill plus an inset ember focus ring.
 
 ### Tables (`components/data-table.tsx`)
 `DataTable {columns, rows, rowKey, onRowClick?, stickyHeader?}` over `ui/table`: 11px small-caps headers, `px-gutter py-row` cells, numeric columns right-aligned and tabular (header included). Below sm it becomes stacked rows (primary column as heading, the rest as label/value pairs) instead of a sideways scroll.
@@ -274,7 +276,7 @@ Gently rounded rects throughout: containers, cards, and panels at 8px (`rounded-
 
 ### Inputs / Fields (`components/form.tsx`)
 - **Style:** flat dark fields (`bg-zinc-900`, zinc-700 border, 6px radius, 36px height, 14px text, zinc-500 placeholder), faint inset shadow only. Selects share it exactly (`Select {value, onValueChange, options}`, Radix underneath, `""` allowed as a value) — no browser-default `<select>`.
-- **Field** `{label, hint?, error?, layout?: "stack"|"row"}` wraps any one control and wires id, `aria-describedby`, `aria-invalid`. `row` puts the control on the right (switches, short selects).
+- **Field** `{label, hint?, error?, layout?: "stack"|"row"}` wraps any one control and wires id, `aria-describedby`, `aria-invalid`. The child may be a plain layout element around the control (an input and its button in a `<div>`): only the control is wired, never the wrapper. `row` puts the control on the right (switches, short selects).
 - **Choice controls:** `Switch`, `Checkbox`, `RadioCards` are real native inputs, visually replaced. Selection is bright neutral (zinc-200 track, zinc-500 card border), never ember — ember stays for running work and actions.
 - **Focus:** the global 2px ember ring — same as every other focusable, never a border-color shift alone.
 - **Error / Disabled:** invalid controls take the destructive border and a red 13px error line; disabled controls halve opacity and drop pointer events.

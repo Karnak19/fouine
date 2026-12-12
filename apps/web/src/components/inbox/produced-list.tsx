@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { ArrowUpRight } from "lucide-react";
 import type { ProducedRow } from "@fouine/shared";
 import { AgentChip } from "@/components/status";
+import { STATUS_COL } from "@/components/run-row";
 import { timeAgo } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -62,7 +63,7 @@ function ProducedItem({ r }: { r: ProducedRow }) {
         className="flex min-w-0 flex-1 items-center gap-3 py-row pl-gutter outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         {/* RunRow's status cell width, so identities line up with the panels above. */}
-        <span className="hidden w-[6.5rem] shrink-0 sm:block">
+        <span className={cn(STATUS_COL, "hidden shrink-0 sm:block")}>
           <AgentChip agent={r.agent} />
         </span>
         <span className="min-w-0 flex-1">

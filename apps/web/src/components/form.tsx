@@ -1,4 +1,4 @@
-import { cloneElement, isValidElement, useId, type ReactElement, type ReactNode } from "react";
+import { Children, cloneElement, isValidElement, useId, type ReactElement, type ReactNode } from "react";
 import { Check } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -24,9 +24,34 @@ type ControlProps = {
   "aria-labelledby"?: string;
 };
 
+// A plain DOM element that isn't itself a form control is layout around one
+// (an input and its button in a flex row). Field looks through it.
+const NATIVE_CONTROLS = new Set(["input", "textarea", "select", "button"]);
+const isWrapper = (el: ReactElement) => typeof el.type === "string" && !NATIVE_CONTROLS.has(el.type);
+
+/** The control a Field labels: the child itself, or the first control inside a layout wrapper. */
+function findControl(node: ReactNode): ReactElement<ControlProps> | null {
+  if (!isValidElement<ControlProps & { children?: ReactNode }>(node)) return null;
+  if (!isWrapper(node)) return node;
+  for (const child of Children.toArray(node.props.children)) {
+    const found = findControl(child);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** Rebuild `node` with `target` swapped for `next`, leaving the wrappers' own props alone. */
+function replaceControl(node: ReactNode, target: ReactElement, next: ReactElement): ReactNode {
+  if (node === target) return next;
+  if (!isValidElement<{ children?: ReactNode }>(node) || !isWrapper(node)) return node;
+  return cloneElement(node, undefined, ...Children.toArray(node.props.children).map((c) => replaceControl(c, target, next)));
+}
+
 /**
- * Label + control + hint/error. The single child gets `id`, `aria-describedby`
- * and `aria-invalid` wired automatically (unless it already sets `id`).
+ * Label + control + hint/error. The control gets `id`, `aria-describedby` and
+ * `aria-invalid` wired automatically (unless it already sets `id`). The child
+ * can be the control itself or a plain layout element around it (a `<div>`
+ * holding an input and its button): only the control is wired, never the wrapper.
  *
  * layout="stack" (default): label above, full-width control.
  * layout="row": label and hint left, control right — for Switch and short Selects.
@@ -46,22 +71,27 @@ export function Field({
   layout?: "stack" | "row";
   /** Only needed if the child manages its own id. */
   htmlFor?: string;
-  children: ReactElement<ControlProps>;
+  children: ReactElement;
   className?: string;
 }) {
   const auto = useId();
-  const id = htmlFor ?? children.props.id ?? auto;
+  const target = findControl(children);
+  const id = htmlFor ?? target?.props.id ?? auto;
   const hintId = `${id}-hint`;
   const errorId = `${id}-error`;
   const describedBy = [hint && hintId, error && errorId].filter(Boolean).join(" ") || undefined;
-  const control = isValidElement(children)
-    ? cloneElement(children, {
-        id,
-        "aria-describedby": children.props["aria-describedby"] ?? describedBy,
-        "aria-invalid": children.props["aria-invalid"] ?? (error ? true : undefined),
-        // For controls that aren't labelable elements (RadioCards' radiogroup).
-        "aria-labelledby": children.props["aria-labelledby"] ?? `${id}-label`,
-      })
+  const control = target
+    ? replaceControl(
+        children,
+        target,
+        cloneElement(target, {
+          id,
+          "aria-describedby": target.props["aria-describedby"] ?? describedBy,
+          "aria-invalid": target.props["aria-invalid"] ?? (error ? true : undefined),
+          // For controls that aren't labelable elements (RadioCards' radiogroup).
+          "aria-labelledby": target.props["aria-labelledby"] ?? `${id}-label`,
+        }),
+      )
     : children;
 
   const labelEl = (

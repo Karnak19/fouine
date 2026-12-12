@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useParams } from "@tanstack/react-router";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -85,8 +85,7 @@ function RepoRuns({ owner, name }: { owner: string; name: string }) {
     resetImprove();
   }, [newestImprover, resetImprove]);
 
-  const wide = useWide();
-  const hasFailed = wide && rows.some((r) => r.status === "failed");
+  const hasFailed = rows.some((r) => r.status === "failed");
   const running = rows.filter((r) => r.status === "running" || r.status === "pending").length;
 
   return (
@@ -161,23 +160,22 @@ function RepoRuns({ owner, name }: { owner: string; name: string }) {
           <>
             <RunList<ReviewRow>
               runs={rows}
-              hrefFor={(r) => `/runs/${r.id}`}
+              search={{ from: `/repos/${owner}/${name}` }}
               onRetry={(r) => retry.mutate(r.id)}
-              // The action column is reserved on every row once it exists, and on
-              // a phone it eats the title, so it only appears on wider screens
-              // with a failed row in view. Phones retry from the run page.
+              // The action column is reserved on every row once it exists, so it
+              // only appears with a failed row in view. RunRow drops it on phones.
               actionFor={hasFailed ? (r) =>
                 r.status === "failed" ? (
                   <Button
                     variant="outline"
                     size="sm"
-                    className="h-7 px-2 text-xs"
+                    className="h-7 px-2 text-label"
                     disabled={retry.isPending && retry.variables === r.id}
                     onClick={() => retry.mutate(r.id)}
                     aria-label={`Retry run #${r.id}`}
                   >
                     <RotateCw size={12} aria-hidden />
-                    <span className="hidden sm:inline">Retry</span>
+                    Retry
                   </Button>
                 ) : null
               : undefined}
@@ -202,19 +200,5 @@ function RepoRuns({ owner, name }: { owner: string; name: string }) {
         )}
       </Panel>
     </div>
-  );
-}
-
-// sm and up. Local on purpose: the shared RunRow reserves its action column at
-// every width, which a phone can't afford.
-const SM = "(min-width: 40rem)";
-function useWide() {
-  return useSyncExternalStore(
-    (cb) => {
-      const m = window.matchMedia(SM);
-      m.addEventListener("change", cb);
-      return () => m.removeEventListener("change", cb);
-    },
-    () => window.matchMedia(SM).matches,
   );
 }

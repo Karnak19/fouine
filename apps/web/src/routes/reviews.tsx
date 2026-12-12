@@ -15,7 +15,6 @@ import { RunList } from "@/components/run-row";
 import { Select, Switch } from "@/components/form";
 import { EmptyState, ErrorState, RowSkeleton } from "@/components/empty-state";
 import { RunGroups } from "@/components/runs/run-groups";
-import { useMediaQuery } from "@/components/runs/use-media-query";
 
 // Every run fouine has started, newest first, filterable in the URL. "Group by
 // PR" folds the same rows under one heading per PR/issue, which is what the
@@ -88,10 +87,6 @@ export default function ReviewsPage() {
     },
     onError: (e: Error) => toast.error("Couldn't retry the run", { description: e.message }),
   });
-  // RunRow reserves an 80px action column on every row once actions are on,
-  // which leaves a phone nothing for the repo/title. Below sm, failed rows
-  // keep their error line and Retry moves to `r` and the run page.
-  const wide = useMediaQuery("(min-width: 640px)");
   const retryAction = (r: ReviewRow) =>
     r.status === "failed" ? (
       <Button
@@ -130,15 +125,12 @@ export default function ReviewsPage() {
         }
         actions={
           prUrl && (
-            <a
-              href={prUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex h-8 items-center gap-2 rounded-md border border-zinc-700 px-3 text-sm font-medium text-zinc-200 transition-colors hover:bg-zinc-800 focus-ring"
-            >
-              <ExternalLink size={14} aria-hidden />
-              Open on GitHub
-            </a>
+            <Button asChild variant="outline" size="sm">
+              <a href={prUrl} target="_blank" rel="noreferrer">
+                <ExternalLink size={14} aria-hidden />
+                Open on GitHub
+              </a>
+            </Button>
           )
         }
       />
@@ -262,13 +254,13 @@ export default function ReviewsPage() {
       ) : (
         <div className="space-y-3">
           {grouped ? (
-            <RunGroups runs={rows} actionFor={wide ? retryAction : undefined} onRetry={(r) => retry.mutate(r)} hideAgent={!!search.agent} />
+            <RunGroups runs={rows} actionFor={retryAction} onRetry={(r) => retry.mutate(r)} hideAgent={!!search.agent} />
           ) : (
             <Panel>
               <RunList
                 runs={rows}
                 hrefFor={(r) => `/runs/${r.id}`}
-                actionFor={wide ? retryAction : undefined}
+                actionFor={retryAction}
                 onRetry={(r) => retry.mutate(r)}
                 hide={search.agent ? ["agent"] : undefined}
                 showError

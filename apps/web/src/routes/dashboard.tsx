@@ -13,7 +13,6 @@ import { EmptyState, ErrorState, RowSkeleton } from "@/components/empty-state";
 import { Button } from "@/components/ui/button";
 import { StatusSentence } from "@/components/inbox/status-sentence";
 import { ProducedList } from "@/components/inbox/produced-list";
-import { CompactRuns } from "@/components/inbox/compact-runs";
 import { cn } from "@/lib/utils";
 
 // The Inbox: status first. The header is one sentence (what's running, what
@@ -29,6 +28,9 @@ import { cn } from "@/lib/utils";
 // prefix, so the live-event invalidation below (and everyone else's) reaches it.
 // A few rows rather than one: skipped runs are bookkeeping, not runs.
 const LAST_RUN_QUERY = { limit: 10 } as const;
+
+/** Run links carry it so the run page's Back returns to the Inbox. */
+const FROM_INBOX = { from: "/" };
 
 export default function DashboardPage() {
   const queryClient = useQueryClient();
@@ -119,8 +121,8 @@ function InboxBody({ data }: { data: InboxResponse }) {
     <>
       {data.active.length > 0 && (
         <Panel label="Running now" count={data.active.length} tone="running">
-          <RunList runs={data.active} keyboard={false} hrefFor={(r) => `/runs/${r.id}`} className="hidden sm:block" />
-          <CompactRuns runs={data.active} className="divide-ember-900/50" />
+          {/* An empty action column, so agent/model/cost line up with Needs you below. */}
+          <RunList runs={data.active} keyboard={false} search={FROM_INBOX} actionFor={() => null} />
         </Panel>
       )}
 
@@ -128,13 +130,11 @@ function InboxBody({ data }: { data: InboxResponse }) {
         <Panel label="Needs you" count={needsYou.length} tone="alarm">
           <RunList<NeedsYouRow>
             runs={needsYou}
-            hrefFor={(r) => `/runs/${r.id}`}
+            search={FROM_INBOX}
             showError
             onRetry={(r) => retry.run(r.id)}
             actionFor={retryAction}
-            className="hidden sm:block"
           />
-          <CompactRuns runs={needsYou} actionFor={retryAction} className="divide-red-950/70" />
         </Panel>
       )}
 
@@ -210,8 +210,7 @@ function RetryButton({ pending, onClick }: { pending: boolean; onClick: () => vo
       disabled={pending}
       aria-busy={pending || undefined}
       onClick={onClick}
-      // 44px tall on a phone, the compact 32px row button from sm up.
-      className="h-11 w-16 sm:h-8"
+      className="w-16"
     >
       {pending ? (
         <>

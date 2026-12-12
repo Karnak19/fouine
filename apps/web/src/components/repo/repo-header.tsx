@@ -57,12 +57,9 @@ export function RepoShell({
                 <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
                   Retry
                 </Button>
-                <Link
-                  to="/repos"
-                  className="inline-flex h-8 items-center rounded-md px-3 text-sm font-medium text-zinc-300 transition-colors hover:bg-zinc-800 focus-ring"
-                >
-                  All repos
-                </Link>
+                <Button asChild variant="ghost" size="sm" className="text-zinc-300">
+                  <Link to="/repos">All repos</Link>
+                </Button>
               </div>
             }
           />
@@ -148,15 +145,12 @@ function RepoHeader({ owner, name, repo }: { owner: string; name: string; repo: 
               onCheckedChange={(v) => toggle.mutate(v)}
             />
           </label>
-          <a
-            href={`https://github.com/${owner}/${name}`}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex h-8 items-center gap-2 rounded-md border border-zinc-700 px-3 text-sm font-medium text-zinc-200 transition-colors hover:bg-zinc-800 focus-ring"
-          >
-            <ExternalLink size={14} aria-hidden />
-            GitHub
-          </a>
+          <Button asChild variant="outline" size="sm">
+            <a href={`https://github.com/${owner}/${name}`} target="_blank" rel="noreferrer">
+              <ExternalLink size={14} aria-hidden />
+              GitHub
+            </a>
+          </Button>
         </>
       }
     />

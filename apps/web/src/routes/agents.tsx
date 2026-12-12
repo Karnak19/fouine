@@ -196,6 +196,7 @@ export default function AgentsPage() {
           ) : (
             <RunList
               runs={recent.data}
+              search={{ from: "/agents" }}
               hide={filter === "all" ? undefined : ["agent"]}
               onRetry={(r) => retry.mutate(r)}
             />

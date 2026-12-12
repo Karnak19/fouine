@@ -4,7 +4,7 @@ import { BookOpen } from "lucide-react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/form";
+import { Field, Switch } from "@/components/form";
 import { EmptyState, ErrorState } from "@/components/empty-state";
 import { SettingsSection } from "@/components/settings-layout";
 
@@ -53,11 +53,10 @@ export function SkillsSection() {
           if (url.trim()) install.mutate();
         }}
       >
-        {/* Not a <Field>: it would clone its id onto the wrapper div as well. */}
-        <div className="space-y-1.5">
-          <label htmlFor="skill_url" className="block text-body font-medium text-zinc-200">
-            Install a skill
-          </label>
+        <Field
+          label="Install a skill"
+          error={install.isError ? `Couldn't install: ${install.error.message}` : undefined}
+        >
           <div className="flex gap-2">
             <Input
               id="skill_url"
@@ -65,8 +64,6 @@ export function SkillsSection() {
               autoComplete="off"
               spellCheck={false}
               placeholder="skills.sh or github.com URL"
-              aria-invalid={install.isError || undefined}
-              aria-describedby={install.isError ? "skill_url-error" : undefined}
               value={url}
               onChange={(e) => {
                 if (install.isError) install.reset();
@@ -77,12 +74,7 @@ export function SkillsSection() {
               {install.isPending ? "Installing…" : "Install"}
             </Button>
           </div>
-          {install.isError && (
-            <p id="skill_url-error" role="alert" className="text-row text-red-300">
-              Couldn't install: {install.error.message}
-            </p>
-          )}
-        </div>
+        </Field>
       </form>
 
       {isError && !skills ? (

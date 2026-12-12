@@ -312,8 +312,7 @@ const ComposerAction: FC = () => {
               type="button"
               variant="default"
               size="icon"
-              // Disabled is neutral, not a dimmed ember.
-              className="aui-composer-send size-7 rounded-md disabled:bg-zinc-800 disabled:text-zinc-500 disabled:opacity-100"
+              className="aui-composer-send size-7 rounded-md"
               aria-label="Send message"
             >
               <ArrowUpIcon className="aui-composer-send-icon size-4.5" />
