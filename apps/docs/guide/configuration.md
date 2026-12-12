@@ -55,19 +55,29 @@ fouine reads configuration from environment variables. Some settings (API key, m
 
 ## Dashboard settings
 
-The dashboard (accessible at your server URL) allows setting:
+The dashboard (accessible at your server URL) splits these between two pages.
 
-- **OpenCode API key** — overrides `OPENCODE_API_KEY`
-- **GLM Coding Plan API key** — overrides `ZAI_API_KEY`
-- **Command Code API key** — overrides `COMMANDCODE_API_KEY`
-- **Default model** — overrides `OPENCODE_MODEL` (reviews only)
-- **Chat model** — overrides `OPENCODE_CHAT_MODEL` for Chat, `/build`, MCP and the Slack/Discord agents; empty falls back to the env var, then the built-in default `opencode-go/deepseek-v4.1-flash`
+**Settings** holds what applies to the whole install:
+
+- **Provider keys** — one row per provider, showing where the key comes from (dashboard, env var, or not set) and the result of its last **Test**.
+  - **OpenCode key** — overrides `OPENCODE_API_KEY`
+  - **GLM Coding Plan key** — overrides `ZAI_API_KEY`
+  - **Command Code key** — overrides `COMMANDCODE_API_KEY`
+- **Automation** — the global defaults a repo inherits:
+  - **Auto-merge approved PRs** — on/off, default off. See the [merger guide](/guide/merger).
+  - **Merge method** — `merge` / `squash` / `rebase`, default `squash`. See the [merger guide](/guide/merger).
+  - **Refine new issues** and **Implement labelled issues** — the global switches for the refiner and the implementer.
+  - **Refiner marks issues ready** — on/off, default off. Global default for the per-repo "Mark issues ready itself" switch; see [Per-repo settings](#per-repo-settings) below.
 - **Fallback models** — an ordered list of models to switch to when a run's model hits a rate limit or runs out of quota. See [Fallback models](#fallback-models) below.
-- **Slack and Discord** — credentials, the Discord Gateway switch and the per-repo channel list. See [Slack and Discord](/guide/channels).
-- **Default prompt** — the base review prompt used for all repos without a custom prompt
-- **Auto-merge** — on/off, default off. See the [merger guide](/guide/merger).
-- **Merge method** — `merge` / `squash` / `rebase`, default `squash`. See the [merger guide](/guide/merger).
-- **Refiner marks issues ready** — on/off, default off. Global default for the per-repo "Mark issues ready itself" switch; see [Per-repo settings](#per-repo-settings) below.
+- **Channels** — Slack and Discord credentials, the Discord Gateway switch and the per-repo channel list. See [Slack and Discord](/guide/channels).
+- **Reviewer skills** — skills installed for the reviewer, added by pasting a skill's URL.
+
+**Agents** holds each agent's global model and prompt (this used to live under Settings). One row per agent:
+
+- **Reviewer** — the default model, which overrides `OPENCODE_MODEL` (reviews only), the default review prompt used for all repos without a custom prompt, and whether the reviewer may run tests, lint, typecheck or build.
+- **Refiner** and **Implementer** — their own model and prompt; the implementer also has its trigger label.
+- **Improver** — its model.
+- **Chat** — overrides `OPENCODE_CHAT_MODEL` for Chat, `/build`, MCP and the Slack/Discord agents; empty falls back to the env var, then the built-in default `opencode-go/deepseek-v4.1-flash`.
 
 ::: warning Chat needs an OpenAI-compatible model
 The opencode-go gateway is not uniformly OpenAI-shaped: each model declares which SDK it needs, and a few use the Anthropic API shape.
@@ -82,7 +92,7 @@ If Chat breaks after a model change, that is the first thing to check.
 Reviews run through whichever provider the model spec names, so pointing fouine at
 Z.ai's [GLM Coding Plan](https://z.ai/subscribe) is two settings:
 
-1. Set the **GLM Coding Plan API key** (or `ZAI_API_KEY`) to your Z.ai key.
+1. Set the **GLM Coding Plan key** (or `ZAI_API_KEY`) to your Z.ai key.
 2. Set the model to `zai-coding-plan/glm-5.2` — as the default model, the improver
    model, or a per-repo override. The model fields autocomplete, and once the key
    is saved the plan's models appear in the list.
@@ -93,9 +103,10 @@ catalog — handy for pre-filling a model before adding its key.
 
 The GLM key is only sent to `zai-coding-plan/*` models; everything else keeps using
 `OPENCODE_API_KEY`, so you can run the reviewer on one provider and the improver on
-the other. **Test connection** on the settings page only exercises the *default*
-review model, so it won't verify the GLM key if you use it only for the improver
-model or a per-repo override.
+the other. Each key has its own **Test** button in Settings. It sends a small
+prompt to a model that provider serves (the default model if it belongs to that
+provider, otherwise a cheap one), so testing the GLM key really does exercise
+the GLM key, even if you only use it for the improver or a per-repo override.
 
 ## Using Command Code
 
@@ -105,7 +116,7 @@ pulls the model catalog from the community plugin
 [`@brainervirus/opencode-commandcode`](https://github.com/BrainerVirus/opencode-commandcode).
 Same two settings as the GLM plan:
 
-1. Set the **Command Code API key** (or `COMMANDCODE_API_KEY`) to your key. Only
+1. Set the **Command Code key** (or `COMMANDCODE_API_KEY`) to your key. Only
    the Pro and GOAT plans include API access; lower plans have no key to use here.
 2. Set the model to a `commandcode/<model>` spec — `commandcode/deepseek-v4-flash`,
    `commandcode/glm-5.2`, `commandcode/kimi-k2.7-code`, … — as the default model,
@@ -167,11 +178,11 @@ Each registered repo can have:
 - **Auto-merge** and **merge method** — inherit the global setting, or override per repo. See the [merger guide](/guide/merger).
 - **Fallback models** — this repo's own fallback list. It replaces the global list rather than adding to it; leave it empty to use the global one.
 - **Refine model** and **implement model** — the refiner and the implementer can each have their own model override for that repo, falling back to the repo's review model override, then the global default.
-- **Mark issues ready itself** (`auto_ready`) — on/off, or unset to inherit the global default. Under "Advanced" on the repo page. When on, the refiner decides on its own whether an issue is clear enough to implement, and if so adds the repo's implement label (`fouine-ready` by default) right after posting its refinement comment. If something is still unclear, the comment lists it under "Blocking questions" and no label is added. It won't label an issue it thinks is harmful or out of scope for the repo, it says so in the comment instead.
+- **Mark issues ready itself** (`auto_ready`) — on/off, or unset to inherit the global default. In the **Implementer** section of the repo's **Settings** tab. When on, the refiner decides on its own whether an issue is clear enough to implement, and if so adds the repo's implement label (`fouine-ready` by default) right after posting its refinement comment. If something is still unclear, the comment lists it under "Blocking questions" and no label is added. It won't label an issue it thinks is harmful or out of scope for the repo, it says so in the comment instead.
 
   When a human replies on an issue that already has a refinement comment but no ready label, fouine runs another refinement round on the thread and answers only what's still open (bot comments and `/fouine` commands don't trigger this). This can happen up to 3 times; past that, fouine posts one comment asking a human to add the label, or to comment `/fouine refine` to force one more round. A human can add the label directly at any point, with or without this flag. Turning `auto_ready` on without `implement_enabled` just gets issues labelled, nothing gets implemented.
 
-The repo page shows an **automation level**, derived from the repo's five
+The repo's **Settings** tab shows an **automation level**, derived from the repo's five
 flags (`enabled`, `auto_merge`, `refine_enabled`, `implement_enabled`,
 `auto_ready`) — there is no stored mode, just the flags:
 
@@ -181,7 +192,8 @@ flags (`enabled`, `auto_merge`, `refine_enabled`, `implement_enabled`,
 - **Autonomous** — all five flags on. Reviews and merges low-risk PRs, refines new issues, marks them ready itself, and implements them, so nothing needs a human between opening the issue and approving a low-risk PR.
 
 **Custom** shows up when a repo's flags don't match any of the above — set the
-individual switches under "Advanced" on the repo page.
+individual switches in the Reviewer, Refiner and Implementer sections of the
+repo's **Settings** tab.
 
 ## Dashboard login
 

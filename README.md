@@ -35,13 +35,14 @@ Self-hosted AI code reviewer. GitHub App + configurable agent. Runs on your serv
 
 Besides reviews, fouine answers questions about its own review data. These run on Mastra with a cheap OpenAI-compatible model, are read-only, and can't start a review, post or merge.
 
+- [Dashboard](https://karnak19.github.io/fouine/guide/dashboard) — the seven screens and the keyboard shortcuts
 - [Chat and /build](https://karnak19.github.io/fouine/guide/chat) — ask the dashboard questions, or build a dashboard from one sentence
 - [MCP server](https://karnak19.github.io/fouine/guide/mcp) — connect Claude Code or OpenCode to `/api/mcp` (needs dashboard login)
 - [Slack and Discord](https://karnak19.github.io/fouine/guide/channels) — Q&A in a channel, and a message when a review finishes
 
 ## Review behaviour
 
-- **Auto-review gating** — reviews are opt-in. A repo the App can see is added disabled and won't be reviewed until you flip **Auto-review** on for it (the toggle in the dashboard repos list, or **Auto-review new PRs** on the repo's detail page). The `/fouine` comment (`/review` still works but is deprecated) and the dashboard Retry button still work on demand regardless
+- **Auto-review gating** — reviews are opt-in. A repo the App can see is added disabled and won't be reviewed until you flip **Auto-review** on for it (the toggle in the dashboard's **Repos** list, or the **Automation** level on the repo's **Settings** tab). The `/fouine` comment (`/review` still works but is deprecated) and the dashboard's Retry button (on a failed run, or `r` in a list) still work on demand regardless
 - **Draft PRs are skipped** — a review fires once the PR is marked ready for review
 - **`REVIEW.md`** — drop a `REVIEW.md` at the repo root to give the reviewer repo-specific guidance (focus areas, conventions, files to care about). It's appended to whatever prompt is active (default or per-repo override)
 - **Severity** — the reviewer uses `REQUEST_CHANGES` only for correctness/security/data-loss risks it's confident about; everything else is a non-blocking `COMMENT`. A re-review that clears its own earlier blockers posts `APPROVE`, since a `COMMENT` would leave the PR stuck in changes-requested
@@ -95,7 +96,7 @@ the full reference (login setup, log levels, timeouts, data paths).
 
 ### Automation levels
 
-Each repo's dashboard page shows an automation level, derived from its five
+Each repo's dashboard page (its **Settings** tab) shows an automation level, derived from its five
 flags (`enabled`, `auto_merge`, `refine_enabled`, `implement_enabled`,
 `auto_ready` — no stored mode):
 

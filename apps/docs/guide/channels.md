@@ -18,7 +18,7 @@ Your fouine must be reachable from the internet, because Slack and Discord call 
 
 A platform is switched on only when all of its required credentials are set. Until then its webhook answers `503`.
 
-You can set credentials as environment variables or in the dashboard (**Settings**, Slack and Discord section). The dashboard value wins. Secrets and tokens saved there are write-only: the page never shows them back, and a blank field keeps the stored value.
+You can set credentials as environment variables or in the dashboard (**Settings**, **Channels** section). The dashboard value wins. Secrets and tokens saved there are write-only: the page never shows them back, and a blank field keeps the stored value.
 
 ## Slack
 
@@ -62,7 +62,7 @@ Notifications work either way: they only need the bot token.
 
 ## Review-done notifications
 
-Pick the channels per repo. The dashboard has one field for this, **Per-repo channels (JSON)**, in the Slack and Discord section of Settings:
+Pick the channels per repo. The dashboard has one field for this, **Per-repo channels** (it takes JSON), in the **Channels** section of Settings:
 
 ```json
 {
@@ -80,4 +80,4 @@ How it behaves:
 - One post per review, per channel. It only fires for real PR reviews, not for the improver, refiner or implementer.
 - It is fire-and-forget and never retried. A slow or broken channel can't slow down or fail a review.
 - A target whose platform has no credentials is skipped, and not counted as a failure.
-- **Auto-disable.** If posting to a channel fails 5 times in a row, fouine disables that channel. A success resets the count. The disabled channel shows as a warning in Settings with its last error, and in the log. Fixing the cause (for example, inviting the bot to the channel) is not enough on its own: click **Clear warnings** to turn it back on.
+- **Auto-disable.** If posting to a channel fails 5 times in a row, fouine disables that channel. A success resets the count. The disabled channel shows as a warning in Settings with its last error, and in the log. Fixing the cause (for example, inviting the bot to the channel) is not enough on its own: click **Re-enable** to turn it back on.

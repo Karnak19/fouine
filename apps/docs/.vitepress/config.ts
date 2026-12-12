@@ -43,6 +43,7 @@ export default defineConfig({
         {
           text: "Features",
           items: [
+            { text: "Dashboard", link: "/guide/dashboard" },
             { text: "Merger", link: "/guide/merger" },
             { text: "Chat and /build", link: "/guide/chat" },
             { text: "MCP server", link: "/guide/mcp" },
