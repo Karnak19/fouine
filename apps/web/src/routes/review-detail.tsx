@@ -1,124 +1,33 @@
-import { useState, useEffect, useRef } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link, useParams } from "@tanstack/react-router";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useParams, useSearch } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { api, type FindingRow } from "@/lib/api";
+import { ChevronRight, ExternalLink, GitPullRequestArrow, RotateCw, Square } from "lucide-react";
+import { api, type ReviewRow, type ReviewsQuery } from "@/lib/api";
+import { useLiveEvents } from "@/lib/live";
+import { agentOf, AGENTS } from "@/lib/agents";
+import { duration, formatCost, formatTokens, timeAgo, triggerLabel } from "@/lib/format";
+import { useHotkey } from "@/lib/hotkeys";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Markdown } from "@/components/markdown";
-import { useLiveEvents, type TranscriptDelta } from "@/lib/live";
-import { LiveBadge } from "@/components/live-badge";
-import { timeAgo, duration } from "@/lib/format";
-import { Badge } from "@/components/ui/badge";
-import {
-  ArrowLeft,
-  ExternalLink,
-  CircleAlert,
-  Terminal,
-  User,
-  Bot,
-  Radio,
-  RotateCw,
-  Square,
-  ScrollText,
-  ClipboardCheck,
-} from "lucide-react";
+import { PageHeader } from "@/components/page-header";
+import { Panel } from "@/components/panel";
+import { StatusPill } from "@/components/status";
+import { RunList } from "@/components/run-row";
+import { EmptyState, ErrorState, RowSkeleton } from "@/components/empty-state";
+import { RunFindings } from "@/components/runs/findings";
+import { mergeDelta, Transcript, type Session } from "@/components/runs/transcript";
 
-interface Part {
-  id?: string;
-  type?: string;
-  text?: string;
-  tool?: string;
-  state?: { status?: string; title?: string; output?: string; error?: string };
-}
-interface Message {
-  info?: { id?: string; role?: string; modelID?: string };
-  parts?: Part[];
-}
-interface Session {
-  info?: {
-    title?: string;
-    model?: { id?: string; providerID?: string };
-    cost?: number;
-    tokens?: { input?: number; output?: number; reasoning?: number };
-    time?: { created?: number; updated?: number };
-  };
-  messages?: Message[];
-}
-
-// Merge one delta into the cached session, immutably (react-query compares by
-// reference). Returns null when the delta names a message the snapshot doesn't
-// have and can't create — the caller then refetches rather than render a hole.
-//
-// A message-level delta (no `part`) legitimately introduces a new message, so
-// it appends a shell. A part-level delta for an unknown message is the "we
-// missed frames" case.
-function mergeDelta(session: Session, delta: TranscriptDelta): Session | null {
-  const messages = session.messages ?? [];
-  const idx = messages.findIndex((m) => m.info?.id === delta.messageId);
-
-  if (!delta.part) {
-    if (idx >= 0) return session;
-    return {
-      ...session,
-      messages: [...messages, { info: { id: delta.messageId, role: delta.role }, parts: [] }],
-    };
-  }
-  if (idx < 0) return null;
-
-  const target = messages[idx];
-  const parts = target.parts ?? [];
-  const pIdx = parts.findIndex((p) => p.id === delta.part!.id);
-  // Parts are replaced wholesale, not deep-merged: opencode republishes the
-  // full accumulated part on each update, so the newest frame is complete.
-  const nextParts =
-    pIdx >= 0
-      ? parts.map((p, i) => (i === pIdx ? delta.part! : p))
-      : [...parts, delta.part];
-  const nextMessages = [...messages];
-  nextMessages[idx] = { ...target, parts: nextParts };
-  return { ...session, messages: nextMessages };
-}
+// One run: who ran what on which PR, how it ended, what it said, and the
+// other runs on the same PR/issue (which is all the old PR page was).
 
 export default function ReviewDetailPage() {
   const { id } = useParams({ from: "/runs/$id" });
   const numId = Number(id);
   const queryClient = useQueryClient();
 
-  const retryMut = useMutation({
-    // Improver runs aren't bound to a PR — retrying one re-runs the improver
-    // for its repo, not the PR-review pipeline (which would fetch PR #0).
-    // Refine and implement runs are bound to an issue, not a PR — same story,
-    // different routes.
-    mutationFn: () => {
-      if (review?.trigger === "improve") {
-        const [owner, name] = review.repo_full_name.split("/");
-        return api.repos.improve(owner, name);
-      }
-      if (review?.trigger === "refine") {
-        const [owner, name] = review.repo_full_name.split("/");
-        return api.repos.refine(owner, name, review.pr_number);
-      }
-      if (review?.trigger === "implement") {
-        const [owner, name] = review.repo_full_name.split("/");
-        return api.repos.implement(owner, name, review.pr_number);
-      }
-      return api.reviews.retry(numId);
-    },
-    // The retry route is fire-and-forget and doesn't hand back the new
-    // review's id (it queues an async re-run), so there's nothing to
-    // navigate to — stay on this page and just invalidate.
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["reviews"] }),
-    onError: (e: Error) => toast.error("Couldn't retry review", { description: e.message }),
-  });
-
-  const stopMut = useMutation({
-    mutationFn: () => api.reviews.stop(numId),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["reviews", numId] }),
-    onError: (e: Error) => toast.error("Couldn't stop review", { description: e.message }),
-  });
-
   // SSE: the instant the row, its findings, or its transcript change, react.
-  // The polls above/below remain as the fallback when the stream is down.
+  // The polls below remain as the fallback when the stream is down.
   //
   // The hub has no replay, so anything published before this subscription
   // existed is simply gone. Reconciliation is therefore mandatory, and it has
@@ -127,7 +36,14 @@ export default function ReviewDetailPage() {
   // never seen — that "unknown message" is exactly the shape a missed window
   // takes, and rendering a hole instead would be worse than one extra fetch.
   const refetchGuard = useRef(0);
-  const { status, resync } = useLiveEvents(null, (e) => {
+  const { status: liveStatus, resync } = useLiveEvents(null, (e) => {
+    if (e.type === "review:created") {
+      // A retry (or a new push) lands as a sibling row.
+      queryClient.invalidateQueries({ queryKey: ["reviews", "siblings"] });
+    }
+    if (e.type === "review:updated" && e.review.id !== numId) {
+      queryClient.invalidateQueries({ queryKey: ["reviews", "siblings"] });
+    }
     if (e.type === "review:updated" && e.review.id === numId) {
       queryClient.invalidateQueries({ queryKey: ["reviews", numId] });
       // A failed run's error/idle rows only exist once runReview's outcome
@@ -152,35 +68,31 @@ export default function ReviewDetailPage() {
         return;
       }
       // Unknown message id: we missed frames. Refetch the snapshot, at most
-      // once every 5s so a burst of orphan deltas can't become a fetch storm
-      // (the shared singleton client serves this — no server spawn per fetch).
+      // once every 5s so a burst of orphan deltas can't become a fetch storm.
       const now = Date.now();
       if (now - refetchGuard.current < 5000) return;
       refetchGuard.current = now;
       queryClient.invalidateQueries({ queryKey: key });
     }
   });
-  const streaming = status === "live";
+  const streaming = liveStatus === "live";
 
   const {
     data: review,
-    isError: reviewError,
+    error: reviewError,
     refetch: refetchReview,
+    isRefetching: reviewRefetching,
   } = useQuery({
     queryKey: ["reviews", numId],
     queryFn: () => api.reviews.get(numId),
+    // One retry, not three: a missing run should say so in seconds.
+    retry: 1,
     // No refetchOnWindowFocus opt-out: the global default (true) is what makes
-    // this page converge when a tab wakes from sleep. The row is the one query
-    // that must recover — a terminal review:updated published while the tab was
-    // frozen never arrives, the socket can reconnect without firing onerror so
-    // `resync` never bumps, and a completed review publishes nothing further,
-    // so the poll below is off too: without focus refetch the row sits at
-    // "running" until a manual reload (#133).
-    // Every write to this row publishes review:updated (setRunning, setSession,
-    // complete, skip, fail, the stop route, the boot reaper), so a healthy
-    // stream already pushes us every transition — polling on top of it is pure
-    // noise on a page that's just sitting open. Poll only while the stream is
-    // down, and only while there's still something to wait for.
+    // this page converge when a tab wakes from sleep. A terminal review:updated
+    // published while the tab was frozen never arrives, and the socket can
+    // reconnect without bumping `resync`, so focus refetch is the backstop (#133).
+    // Every write to this row publishes review:updated, so poll only while the
+    // stream is down, and only while there's still something to wait for.
     refetchInterval: (q) => {
       if (streaming) return false;
       const s = q.state.data?.status;
@@ -188,69 +100,72 @@ export default function ReviewDetailPage() {
     },
   });
   const inProgress = review?.status === "running" || review?.status === "pending";
-  const [tab, setTab] = useState<"review" | "transcript">("review");
+  const kind = agentOf(review?.trigger ?? null);
+  const isReviewer = kind === "review";
+
+  // The transcript starts open when it's the whole story (not a reviewer, or
+  // still running, or failed); a click overrides that for the rest of the visit.
+  const [transcriptToggle, setTranscriptToggle] = useState<boolean | null>(null);
+  const transcriptOpen =
+    transcriptToggle ?? (!isReviewer || inProgress || review?.status === "failed");
 
   const {
     data: session,
-    isError: sessionError,
+    error: sessionError,
     refetch: refetchSession,
+    isFetching: sessionFetching,
   } = useQuery({
     queryKey: ["reviews", numId, "session"],
-    // The server returns 503 when the session can't be read; the api helper
-    // throws on non-2xx, and retry:false keeps react-query showing the last
-    // good transcript instead of flashing an empty one.
+    // The server answers 503 when the session can't be read; retry:false keeps
+    // react-query showing the last good transcript instead of flashing empty.
     queryFn: () => api.reviews.session(numId) as Promise<Session>,
     retry: false,
-    // No session_id yet (pending) → nothing to export, don't poll a 404.
-    enabled: !!review?.session_id,
+    // Only fetched when someone looks: it's the heavy payload, read live from
+    // opencode. No session_id yet (pending) → nothing to read, don't 404.
+    enabled: !!review?.session_id && transcriptOpen,
     refetchOnWindowFocus: false,
-    // The transcript is the heavy payload — the server spawns a whole opencode
-    // instance per call — so this is the snapshot only: fetched on mount, then
-    // kept current by review:transcript deltas below. What's left here is the
-    // fallback for a dead stream, at 20s rather than the old 2s.
-    refetchInterval: inProgress && tab === "transcript" && !streaming ? 20000 : false,
+    // Kept current by review:transcript deltas; this is the dead-stream fallback.
+    refetchInterval: inProgress && !streaming ? 20000 : false,
   });
+
   const {
     data: findings,
-    isError: findingsError,
+    error: findingsError,
     refetch: refetchFindings,
   } = useQuery({
     queryKey: ["reviews", numId, "findings"],
     queryFn: () => api.reviews.findings(numId),
+    enabled: isReviewer && review != null,
     refetchOnWindowFocus: false,
-    // Findings only render on the review tab, so don't poll them from behind
-    // the transcript. The write-back route publishes review:findings, and the
-    // running→done effect below refetches once, so switching tabs never lands
-    // on a stale list.
-    refetchInterval: inProgress && tab === "review" ? 2000 : false,
+    // review:findings pushes every write; poll only as the dead-stream fallback.
+    refetchInterval: inProgress && !streaming ? 2000 : false,
+  });
+
+  // Other runs on the same PR/issue — or, for the improver (no PR), its other
+  // runs on the repo. Keyed under "reviews" so every live nudge refreshes it.
+  const siblingsQuery: ReviewsQuery | null = review
+    ? review.pr_number > 0
+      ? { repo: review.repo_full_name, pr: review.pr_number, limit: 50 }
+      : { repo: review.repo_full_name, agent: kind, limit: 20 }
+    : null;
+  const siblings = useQuery({
+    queryKey: ["reviews", "siblings", siblingsQuery],
+    queryFn: () => api.reviews.query(siblingsQuery!),
+    enabled: siblingsQuery != null,
   });
 
   useEffect(() => {
     if (resync > 0) {
       queryClient.invalidateQueries({ queryKey: ["reviews", numId] });
-      queryClient.invalidateQueries({ queryKey: ["reviews", numId, "findings"] });
-      queryClient.invalidateQueries({ queryKey: ["reviews", numId, "session"] });
+      queryClient.invalidateQueries({ queryKey: ["reviews", "siblings"] });
     }
   }, [resync, numId, queryClient]);
 
-  // Auto-select the tab when the review's progress state changes: transcript
-  // while running, review once finished. Manual switching within a state is
-  // preserved since this only fires on transitions. On the running→done
-  // transition, refetch session/findings once — their polls stop when we
-  // observe "completed", which can predate the runner's final writes.
+  // On running → done, refetch session/findings once: their polls stop when
+  // we observe "completed", which can predate the runner's final writes.
   const wasInProgress = useRef(false);
   useEffect(() => {
     if (!review) return;
-    // Improver, refiner and implementer runs post no structured findings —
-    // the transcript is the whole story.
-    setTab(
-      inProgress ||
-        review.trigger === "improve" ||
-        review.trigger === "refine" ||
-        review.trigger === "implement"
-        ? "transcript"
-        : "review",
-    );
     if (wasInProgress.current && !inProgress) {
       queryClient.invalidateQueries({ queryKey: ["reviews", numId, "session"] });
       queryClient.invalidateQueries({ queryKey: ["reviews", numId, "findings"] });
@@ -258,413 +173,331 @@ export default function ReviewDetailPage() {
     wasInProgress.current = inProgress;
   }, [inProgress, review?.id]);
 
+  const retryMut = useMutation({
+    // The retry route is agent-aware (reviewer, refiner, implementer,
+    // improver) and fire-and-forget: it queues a new run and doesn't hand back
+    // its id, so stay here — the new run shows up under "Other runs".
+    mutationFn: () => api.reviews.retry(numId),
+    onSuccess: () => {
+      toast.success("Retry queued", { description: "The new run appears below as soon as it starts." });
+      queryClient.invalidateQueries({ queryKey: ["reviews"] });
+    },
+    onError: (e: Error) => toast.error("Couldn't retry the run", { description: e.message }),
+  });
+  const stopMut = useMutation({
+    mutationFn: () => api.reviews.stop(numId),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["reviews", numId] }),
+    onError: (e: Error) => toast.error("Couldn't stop the run", { description: e.message }),
+  });
+
+  const failed = review?.status === "failed";
+  useHotkey("r", () => retryMut.mutate(), {
+    enabled: failed && !retryMut.isPending,
+    label: "Retry this run",
+    group: "Run",
+  });
+
+  const back = useBack();
+
   if (reviewError) {
     return (
-      <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-zinc-800 py-16 text-center">
-        <p className="text-sm text-zinc-500">Couldn't load this review.</p>
-        <Button variant="outline" size="sm" className="mt-3" onClick={() => refetchReview()}>
-          Retry
-        </Button>
+      <div className="space-y-7">
+        <PageHeader back={back} title={`Run #${id}`} />
+        <ErrorState
+          title="Couldn't load this run"
+          cause={reviewError}
+          remedy="If the link is old, the run may no longer exist. Otherwise check the server is running, then retry."
+          onRetry={() => refetchReview()}
+          retrying={reviewRefetching}
+        />
       </div>
     );
   }
+  if (!review) return <DetailSkeleton back={back} />;
 
-  if (!review) {
-    return (
-      <div className="space-y-4">
-        <div className="h-4 w-32 rounded bg-zinc-900/60 animate-pulse" />
-        <div className="h-24 rounded-lg bg-zinc-900/60 animate-pulse" />
-      </div>
-    );
-  }
-
-  const [owner, name] = review.repo_full_name.split("/");
-  const isImprover = review.trigger === "improve";
-  const isRefiner = review.trigger === "refine";
-  const isImplementer = review.trigger === "implement";
-  const messages = session?.messages ?? [];
+  const [owner, name] = review.repo_full_name.split("/") as [string, string];
+  const isIssue = kind === "refine" || kind === "implement";
+  const githubUrl =
+    review.pr_number > 0
+      ? `https://github.com/${owner}/${name}/${isIssue ? "issues" : "pull"}/${review.pr_number}`
+      : `https://github.com/${owner}/${name}`;
+  const prUrl = `https://github.com/${owner}/${name}/pull/${review.pr_number}`;
+  const others = (siblings.data ?? []).filter((r) => r.id !== review.id);
+  const ref = review.pr_number > 0 ? `#${review.pr_number}` : null;
 
   return (
-    <div className="space-y-6">
-      <Link
-        to="/runs"
-        className="text-sm text-zinc-400 hover:text-zinc-100 flex items-center gap-1"
-      >
-        <ArrowLeft size={14} /> Reviews
-      </Link>
+    <div className="space-y-7">
+      <PageHeader
+        back={back}
+        title={review.title ?? `${AGENTS[kind].name} run on ${name}`}
+        status={<StatusPill status={review.status} />}
+        meta={<RunMeta review={review} owner={owner} name={name} />}
+        actions={
+          <>
+            {review.output_url && (
+              <LinkButton href={review.output_url} icon={<GitPullRequestArrow size={14} aria-hidden />}>
+                Opened PR{review.output_number != null ? ` #${review.output_number}` : ""}
+              </LinkButton>
+            )}
+            <LinkButton href={githubUrl} icon={<ExternalLink size={14} aria-hidden />}>
+              Open on GitHub
+            </LinkButton>
+            {inProgress && (
+              <Button variant="destructive" size="sm" disabled={stopMut.isPending} onClick={() => stopMut.mutate()}>
+                <Square size={13} aria-hidden />
+                Stop
+              </Button>
+            )}
+            {failed && (
+              <Button variant="outline" size="sm" disabled={retryMut.isPending} onClick={() => retryMut.mutate()}>
+                <RotateCw size={14} aria-hidden />
+                Retry
+              </Button>
+            )}
+          </>
+        }
+      />
 
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="text-xl font-bold tracking-tight truncate">
-            {review.title ?? `Review #${review.id}`}
-          </h1>
-          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-zinc-500">
-            {isImprover ? (
-              <Link
-                to="/repos/$owner/$name"
-                params={{ owner, name }}
-                className="font-mono text-zinc-400 hover:text-zinc-200"
-              >
-                {review.repo_full_name}
-              </Link>
-            ) : isRefiner || isImplementer ? (
-              <a
-                href={`https://github.com/${owner}/${name}/issues/${review.pr_number}`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 font-mono text-zinc-400 hover:text-zinc-200"
-              >
-                {review.repo_full_name}#{review.pr_number}
-                <ExternalLink size={12} className="opacity-50" />
-              </a>
+      {failed && (
+        <ErrorState
+          title="This run failed"
+          cause={
+            review.error ? (
+              <span className="block max-h-48 overflow-auto whitespace-pre-wrap">{review.error}</span>
             ) : (
-              <a
-                href={`https://github.com/${owner}/${name}/pull/${review.pr_number}`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 font-mono text-zinc-400 hover:text-zinc-200"
-              >
-                {review.repo_full_name}#{review.pr_number}
-                <ExternalLink size={12} className="opacity-50" />
-              </a>
-            )}
-            <span title={new Date(review.created_at * 1000).toLocaleString()}>
-              started {timeAgo(review.created_at)}
-            </span>
-            {review.completed_at && (
-              <span className="tabular-nums">
-                · {duration(review.created_at, review.completed_at)}
-              </span>
-            )}
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <LiveBadge status={status} />
-          <Badge status={review.status} />
-        </div>
-        {inProgress && (
-          <Button
-            variant="destructive"
-            size="sm"
-            disabled={stopMut.isPending}
-            onClick={() => stopMut.mutate()}
-          >
-            <Square size={13} />
-            Stop
-          </Button>
-        )}
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={retryMut.isPending || inProgress}
-          onClick={() => retryMut.mutate()}
-        >
-          <RotateCw size={14} />
-          {isImprover || isRefiner || isImplementer ? "Re-run" : "Retry"}
-        </Button>
-      </div>
-
-      {session?.info && (
-        <div className="flex flex-wrap gap-x-5 gap-y-1 rounded-md border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-500 tabular-nums">
-          {session.info.model?.id && (
-            <span>
-              model: <span className="text-zinc-300">{session.info.model.id}</span>
-            </span>
-          )}
-          {/* #185: the run hit a rate limit or quota and a fallback model finished it. */}
-          {review.finished_model && (
-            <span title={review.model ? `Started on ${review.model}` : undefined}>
-              finished on fallback:{" "}
-              <span className="font-mono text-zinc-300">{review.finished_model}</span>
-            </span>
-          )}
-          {session.info.cost != null && (
-            <span>
-              cost: <span className="text-zinc-300">${session.info.cost.toFixed(4)}</span>
-            </span>
-          )}
-          {session.info.tokens && (
-            <span>
-              tokens:{" "}
-              <span className="text-zinc-300">
-                {session.info.tokens.input ?? 0}→{session.info.tokens.output ?? 0}
-              </span>
-              {session.info.tokens.reasoning ? ` (r:${session.info.tokens.reasoning})` : ""}
-            </span>
-          )}
-        </div>
+              "No error was recorded."
+            )
+          }
+          remedy={remedyFor(review.error)}
+        />
       )}
 
-      {review.status === "failed" && review.error && (
-        <div className="flex items-start gap-2 rounded-md border border-red-900/50 bg-red-950/30 p-3 text-sm text-red-300">
-          <CircleAlert size={16} className="mt-0.5 shrink-0" />
-          <pre className="whitespace-pre-wrap break-words font-mono text-xs">{review.error}</pre>
-        </div>
+      {/* A failed review usually posted nothing; don't add an empty panel to the error. */}
+      {isReviewer && !(failed && findings?.length === 0) && (
+        <RunFindings
+          findings={findings}
+          error={findingsError}
+          onRetry={() => refetchFindings()}
+          prUrl={prUrl}
+          inProgress={inProgress}
+        />
       )}
 
-      <div>
-        <div className="mb-3 flex items-center justify-between gap-3">
-          <div
-            role="tablist"
-            className={`inline-flex rounded-md border border-zinc-800 bg-zinc-950 p-0.5 text-xs ${
-              isImprover || isRefiner || isImplementer ? "hidden" : ""
-            }`}
-          >
-            <Button
+      <Panel
+        label="Transcript"
+        actions={
+          <>
+            {review.tokens != null && (
+              <span className="tabular-nums text-zinc-500">{formatTokens(review.tokens)} tokens</span>
+            )}
+            <button
               type="button"
-              variant="ghost"
-              role="tab"
-              aria-selected={tab === "review"}
-              onClick={() => setTab("review")}
-              className={`h-auto rounded px-2.5 py-1 text-xs font-medium ${
-                tab === "review"
-                  ? "bg-zinc-800 text-zinc-100 hover:bg-zinc-800"
-                  : "text-zinc-500 hover:text-zinc-300"
-              }`}
+              aria-expanded={transcriptOpen}
+              onClick={() => setTranscriptToggle(!transcriptOpen)}
+              className="inline-flex items-center gap-1 rounded px-1 text-zinc-400 transition-colors hover:text-zinc-100 focus-ring cursor-pointer"
             >
-              <ClipboardCheck size={13} /> Review
-              {findings && findings.length > 0 && (
-                <span className="tabular-nums text-zinc-500">{findings.length}</span>
-              )}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              role="tab"
-              aria-selected={tab === "transcript"}
-              onClick={() => setTab("transcript")}
-              className={`h-auto rounded px-2.5 py-1 text-xs font-medium ${
-                tab === "transcript"
-                  ? "bg-zinc-800 text-zinc-100 hover:bg-zinc-800"
-                  : "text-zinc-500 hover:text-zinc-300"
-              }`}
-            >
-              <ScrollText size={13} /> Transcript
-            </Button>
-          </div>
-          {inProgress && (
-            <span className="inline-flex items-center gap-1.5 text-xs text-emerald-400">
-              <span className="relative grid place-items-center">
-                <Radio size={12} />
-                <span className="absolute inset-0 animate-ping rounded-full bg-emerald-400/40" />
-              </span>
-              {streaming ? "live · streaming" : "live · polling"}
-            </span>
-          )}
-        </div>
-
-        {tab === "review" ? (
-          <ReviewView
-            findings={findings}
-            isError={findingsError}
-            onRetry={refetchFindings}
-            owner={owner}
-            name={name}
-            pr={review.pr_number}
-            pending={inProgress}
+              <ChevronRight
+                size={13}
+                aria-hidden
+                className={cn("transition-transform", transcriptOpen && "rotate-90")}
+              />
+              {transcriptOpen ? "Hide" : "Show"}
+            </button>
+          </>
+        }
+      >
+        {transcriptOpen ? (
+          <Transcript
+            hasSession={!!review.session_id}
+            status={review.status}
+            session={session}
+            error={sessionError}
+            onRetry={() => refetchSession()}
+            retrying={sessionFetching}
           />
-        ) : sessionError ? (
-          <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-zinc-800 py-8 text-center">
-            <p className="text-sm text-zinc-500">Couldn't load transcript.</p>
-            <Button variant="outline" size="sm" className="mt-3" onClick={() => refetchSession()}>
-              Retry
-            </Button>
-          </div>
-        ) : session == null ? (
-          <p className="text-sm text-zinc-500">Loading transcript…</p>
-        ) : messages.length === 0 ? (
-          <p className="text-sm text-zinc-500">No transcript available for this review.</p>
         ) : (
-          <div className="space-y-4">
-            {messages.map((m, i) => (
-              <MessageView key={m.info?.id ?? `m-${i}`} m={m} />
-            ))}
-          </div>
+          <button
+            type="button"
+            onClick={() => setTranscriptToggle(true)}
+            className="block w-full px-gutter py-3 text-left text-row text-zinc-500 transition-colors hover:bg-zinc-800/30 hover:text-zinc-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring cursor-pointer"
+          >
+            Every prompt, tool call and reply the agent made. Show it.
+          </button>
         )}
-      </div>
+      </Panel>
+
+      <Panel
+        label={ref ? `Other runs on ${ref}` : `Other ${AGENTS[kind].name.toLowerCase()} runs`}
+        count={siblings.data ? others.length : undefined}
+        actions={
+          ref && (
+            <Link
+              to="/runs"
+              search={{ repo: review.repo_full_name, pr: review.pr_number }}
+              className="rounded text-zinc-500 transition-colors hover:text-zinc-200 focus-ring"
+            >
+              All runs on {ref}
+            </Link>
+          )
+        }
+      >
+        {siblings.isLoading ? (
+          <RowSkeleton rows={2} />
+        ) : siblings.error ? (
+          <ErrorState
+            framed={false}
+            title="Couldn't load the other runs"
+            cause={siblings.error}
+            onRetry={() => siblings.refetch()}
+            retrying={siblings.isRefetching}
+          />
+        ) : others.length === 0 ? (
+          <EmptyState compact framed={false} title="This is the only run" hint={ref ? `Nothing else has run on ${ref}.` : undefined} />
+        ) : (
+          <RunList runs={others} keyboard={false} />
+        )}
+      </Panel>
     </div>
   );
 }
 
-const EVENT: Record<string, string> = {
-  REQUEST_CHANGES: "text-red-300",
-  APPROVE: "text-emerald-300",
-  COMMENT: "text-zinc-300",
-};
-const SEVERITY_RANK: Record<string, number> = { blocking: 0, question: 1, nit: 2 };
-function bySeverity(a: FindingRow, b: FindingRow): number {
-  const r = (SEVERITY_RANK[a.severity ?? ""] ?? 3) - (SEVERITY_RANK[b.severity ?? ""] ?? 3);
-  if (r !== 0) return r;
-  const p = (a.path ?? "").localeCompare(b.path ?? "");
-  if (p !== 0) return p;
-  return (a.line ?? 0) - (b.line ?? 0);
-}
+/** repo#n · agent · trigger · model · cost · duration · started, mono, wrapping. */
+function RunMeta({ review, owner, name }: { review: ReviewRow; owner: string; name: string }) {
+  const kind = agentOf(review.trigger);
+  // Refine/implement/improve triggers *are* the agent name; only the
+  // reviewer's trigger (opened, push, /fouine, retry) says something new.
+  const trigger = kind === "review" ? triggerLabel(review.trigger) : null;
+  const model = review.finished_model ?? review.model;
+  const cost = formatCost(review.cost);
+  const items: ReactNode[] = [
+    <span key="id" className="text-zinc-300">
+      <Link
+        to="/repos/$owner/$name"
+        params={{ owner, name }}
+        className="rounded transition-colors hover:text-zinc-100 focus-ring"
+      >
+        {review.repo_full_name}
+      </Link>
+      {review.pr_number > 0 && `#${review.pr_number}`}
+    </span>,
+    <span key="agent">{AGENTS[kind].name.toLowerCase()}</span>,
+    trigger && <span key="trigger">{trigger}</span>,
+    model && (
+      <span
+        key="model"
+        title={review.finished_model && review.model ? `Started on ${review.model}, finished on a fallback` : undefined}
+      >
+        {model}
+        {review.finished_model && <span className="text-amber-300/80"> (fallback)</span>}
+      </span>
+    ),
+    cost && <span key="cost">{cost}</span>,
+    review.status !== "pending" && review.status !== "skipped" && (
+      <Elapsed key="dur" start={review.created_at} end={review.completed_at} />
+    ),
+    <time
+      key="at"
+      dateTime={new Date(review.created_at * 1000).toISOString()}
+      title={new Date(review.created_at * 1000).toLocaleString()}
+    >
+      started {timeAgo(review.created_at)}
+    </time>,
+    review.attempt > 0 && <span key="attempt">auto-retry</span>,
+  ].filter(Boolean);
 
-function ReviewView({
-  findings,
-  isError,
-  onRetry,
-  owner,
-  name,
-  pr,
-  pending,
-}: {
-  findings?: FindingRow[];
-  isError?: boolean;
-  onRetry: () => void;
-  owner: string;
-  name: string;
-  pr: number;
-  pending: boolean;
-}) {
-  if (isError)
-    return (
-      <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-zinc-800 py-8 text-center">
-        <p className="text-sm text-zinc-500">Couldn't load findings.</p>
-        <Button variant="outline" size="sm" className="mt-3" onClick={onRetry}>
-          Retry
-        </Button>
-      </div>
-    );
-  if (findings == null) return <p className="text-sm text-zinc-500">Loading review…</p>;
-  if (findings.length === 0)
-    return (
-      <p className="text-sm text-zinc-500">
-        {pending ? "No findings posted yet." : "This review posted no findings."}
-      </p>
-    );
-
-  const summary = findings.find((f) => f.kind === "summary");
-  const inline = findings.filter((f) => f.kind === "inline").sort(bySeverity);
-  const comments = findings.filter((f) => f.kind === "comment");
-  const prUrl = `https://github.com/${owner}/${name}/pull/${pr}`;
-
+  // Separators sit before each item; the wrapper clips the one that lands at
+  // the start of a wrapped line, so a narrow screen never starts a line with "·".
   return (
-    <div className="space-y-4">
-      {summary && (
-        <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-4">
-          <div className="mb-2 flex items-center gap-2 text-xs font-medium">
-            <span className={EVENT[summary.event ?? "COMMENT"] ?? "text-zinc-300"}>
-              {summary.event ?? "COMMENT"}
-            </span>
-            {summary.github_review_id && (
-              <a
-                href={`${prUrl}#pullrequestreview-${summary.github_review_id}`}
-                target="_blank"
-                rel="noreferrer"
-                title="Open review on GitHub"
-                className="ml-auto inline-flex items-center gap-1 text-zinc-500 hover:text-zinc-300"
-              >
-                view on GitHub <ExternalLink size={11} className="opacity-60" />
-              </a>
-            )}
-          </div>
-          <Markdown>{summary.body}</Markdown>
-        </div>
-      )}
-
-      {inline.length > 0 && (
-        <div className="space-y-2">
-          {inline.map((f) => (
-            <div key={f.id} className="rounded-md border border-zinc-800 bg-zinc-950 p-3">
-              <div className="mb-1.5 flex flex-wrap items-center gap-2 text-xs">
-                {f.severity && <Badge severity={f.severity} />}
-                <a
-                  href={
-                    f.github_comment_id != null
-                      ? `${prUrl}#discussion_r${f.github_comment_id}`
-                      : `${prUrl}/files`
-                  }
-                  target="_blank"
-                  rel="noreferrer"
-                  title={f.github_comment_id != null ? "Open comment on GitHub" : undefined}
-                  className="font-mono text-zinc-400 hover:text-zinc-200"
-                >
-                  {f.path}
-                  {f.line != null ? `:${f.line}` : ""}
-                </a>
-              </div>
-              <Markdown>{f.body}</Markdown>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {comments.map((f) => (
-        <div key={f.id} className="rounded-md border border-zinc-800/70 bg-zinc-950 p-3">
-          <div className="mb-1 text-xs font-medium text-zinc-500">PR comment</div>
-          <Markdown>{f.body}</Markdown>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function MessageView({ m }: { m: Message }) {
-  const isUser = m.info?.role === "user";
-  return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-500">
-        {isUser ? <User size={12} /> : <Bot size={12} />}
-        {isUser ? "You" : "Assistant"}
-      </div>
-      <div className="space-y-2">
-        {(m.parts ?? []).map((p, i) => (
-          <PartView key={p.id ?? `${m.info?.id}-p-${i}`} p={p} />
+    <span className="block overflow-hidden">
+      <span className="-ml-4 flex flex-wrap items-baseline gap-y-0.5 font-mono text-label">
+        {items.map((it, i) => (
+          <span
+            key={i}
+            className="relative pl-4 before:absolute before:left-0 before:w-4 before:text-center before:text-zinc-700 before:content-['·']"
+          >
+            {it}
+          </span>
         ))}
-      </div>
-    </div>
+      </span>
+    </span>
   );
 }
 
-function PartView({ p }: { p: Part }) {
-  switch (p.type) {
-    case "text":
-      return (
-        <div className="max-h-80 overflow-auto rounded-md bg-zinc-900/60 border border-zinc-800 px-3 py-2 text-sm text-zinc-200 whitespace-pre-wrap">
-          {p.text}
-        </div>
-      );
-    case "reasoning":
-      return (
-        <details className="rounded-md border border-zinc-800/60 bg-zinc-950">
-          <summary className="cursor-pointer px-3 py-1.5 text-xs text-zinc-500">reasoning</summary>
-          <pre className="px-3 pb-2 text-xs text-zinc-500 whitespace-pre-wrap">{p.text}</pre>
-        </details>
-      );
-    case "tool":
-      return (
-        <details className="rounded-md border border-zinc-800/60 bg-zinc-950">
-          <summary className="cursor-pointer flex items-center gap-2 px-3 py-1.5 text-xs">
-            <Terminal size={12} className="text-zinc-500" />
-            <span className="font-mono text-zinc-300">{p.tool}</span>
-            {p.state?.title && <span className="text-zinc-500">— {p.state.title}</span>}
-            {p.state?.status && <span className="ml-auto text-zinc-500">{p.state.status}</span>}
-          </summary>
-          {p.state?.output && (
-            <pre className="overflow-auto max-h-60 px-3 pb-2 text-xs text-zinc-400">
-              {p.state.output}
-            </pre>
-          )}
-          {p.state?.error && <pre className="px-3 pb-2 text-xs text-red-300">{p.state.error}</pre>}
-        </details>
-      );
-    // A failed assistant turn (finish:"error") — provider auth, rate limit,
-    // etc. — or, on OpenCode 2.4, a failed idle row from a run that never
-    // reached the model (provider.no-route). Rendered as a small red line instead of an empty "Assistant"
-    // bubble, which is what this looked like before (see task A/D notes in
-    // apps/server/src/review/opencode.ts's assessTurnOutcome).
-    case "error":
-      return (
-        <div className="flex items-start gap-1.5 text-xs text-red-300">
-          <CircleAlert size={12} className="mt-0.5 shrink-0" />
-          <span>{p.text}</span>
-        </div>
-      );
-    case "step-start":
-    case "step-finish":
-      return null;
-    default:
-      return null;
-  }
+/** Run duration; ticks every second while the run has no end. */
+function Elapsed({ start, end }: { start: number; end: number | null }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (end != null) return;
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, [end]);
+  return <span>{duration(start, end)}</span>;
+}
+
+/** An outline button that's really a link off-site. */
+function LinkButton({ href, icon, children }: { href: string; icon: ReactNode; children: ReactNode }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className="inline-flex h-8 items-center justify-center gap-2 rounded-md border border-zinc-700 px-3 text-sm font-medium text-zinc-200 transition-colors hover:bg-zinc-800 focus-ring"
+    >
+      {icon}
+      {children}
+    </a>
+  );
+}
+
+// The next step for the common failure causes. Matches the error text loosely;
+// anything unrecognised gets the generic "read the transcript" line.
+function remedyFor(error: string | null): string {
+  const e = (error ?? "").toLowerCase();
+  if (/server restart/.test(e)) return "fouine restarted while this was running. Retry to start it again.";
+  if (/idle|watchdog/.test(e))
+    return "The agent went quiet for too long and was stopped. Retry; if it stalls again, check the provider's status or switch model.";
+  if (/rate.?limit|429|quota|insufficient|credit/.test(e))
+    return "The provider refused for rate or quota. Wait, add a fallback model in Settings, or top up the account, then retry.";
+  if (/401|403|unauthori[sz]ed|api.?key|auth/.test(e))
+    return "The provider rejected the credentials. Check the API key in Settings, then retry.";
+  if (/no.?route|model.*not found|unknown model|provider/.test(e))
+    return "The model couldn't be reached. Check the model name in the repo or global settings, then retry.";
+  if (/timed? ?out|timeout|deadline/.test(e)) return "The run took too long. Retry; if it keeps timing out, try a faster model.";
+  if (/abort|stopp?ed|cancel/.test(e)) return "The run was stopped. Retry to start it again.";
+  if (/opencode|econnrefused|fetch failed|socket/.test(e))
+    return "fouine couldn't talk to the opencode server. Check it's running, then retry.";
+  return "The transcript below shows the last step the agent took. Fix the cause, then retry.";
+}
+
+const BACK_LABELS: Record<string, string> = { "/": "Inbox", "/agents": "Agents", "/runs": "Runs" };
+
+/**
+ * Where "back" goes. Defaults to Runs; a page can send people here with
+ * `?from=/repos/owner/name` (or `/`, `/agents`) to get its own back link.
+ */
+function useBack(): { to: string; label: string } {
+  const search = useSearch({ strict: false }) as { from?: unknown };
+  const from = typeof search.from === "string" ? search.from : "";
+  const repo = /^\/repos\/([^/]+)\/([^/]+)$/.exec(from);
+  if (repo) return { to: from, label: `${repo[1]}/${repo[2]}` };
+  if (BACK_LABELS[from]) return { to: from, label: BACK_LABELS[from]! };
+  return { to: "/runs", label: "Runs" };
+}
+
+function DetailSkeleton({ back }: { back: { to: string; label: string } }) {
+  const bar = "rounded bg-zinc-800/70 animate-pulse motion-reduce:animate-none";
+  return (
+    <div aria-busy="true" aria-label="Loading run" className="space-y-7">
+      <div className="space-y-2">
+        <Link to={back.to} className="text-label text-zinc-500">
+          {back.label}
+        </Link>
+        <div className={cn(bar, "h-7 w-2/3 max-w-xl")} />
+        <div className={cn(bar, "h-3.5 w-1/2 max-w-md")} />
+      </div>
+      <Panel>
+        <RowSkeleton rows={3} />
+      </Panel>
+    </div>
+  );
 }

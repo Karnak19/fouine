@@ -12,7 +12,7 @@ export const AGENT_KINDS = ["review", "refine", "implement", "improve"] as const
 // stats-search (imported, not duplicated), but runs has no default range:
 // absent means "all time" here, unlike stats' 30d default.
 //
-// `pr` and `agent` arrived with the /runs route: the retired PR page
+// `pr`, `agent` and `group` arrived with the /runs route: the retired PR page
 // (/repos/$owner/$name/pr/$n) redirects to /runs?repo=…&pr=…. Every field is
 // optional, so every old /reviews?… link still validates to the same view.
 export interface ReviewsSearch {
@@ -22,6 +22,9 @@ export interface ReviewsSearch {
   // PR (or issue, for refine/implement) number. Only meaningful with `repo`.
   pr?: number;
   agent?: AgentKind;
+  // "pr" folds the list under one heading per PR/issue — what the retired PR
+  // detail page used to show. Absent means the flat list.
+  group?: "pr";
 }
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
@@ -40,5 +43,6 @@ export function validateReviewsSearch(raw: Record<string, unknown>): ReviewsSear
     range: RANGES.find((r) => r === raw.range),
     pr: posInt(raw.pr),
     agent: AGENT_KINDS.find((a) => a === raw.agent),
+    group: raw.group === "pr" ? "pr" : undefined,
   };
 }

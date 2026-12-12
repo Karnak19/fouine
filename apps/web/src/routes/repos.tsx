@@ -1,291 +1,410 @@
-import { useEffect, useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
-import { toast } from "sonner";
-import { api, type RepoRow } from "@/lib/api";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { FolderGit2, Plus, X } from "lucide-react";
+import { api, queryKeys, type RepoHealthRow, type RepoRow } from "@/lib/api";
+import { useLiveEvents } from "@/lib/live";
+import { formatCost, timeAgo } from "@/lib/format";
+import { automationLevel, AUTOMATION_LEVELS, type AutomationLevel } from "@/lib/automation";
+import { cn } from "@/lib/utils";
+import { PageHeader } from "@/components/page-header";
+import { Panel } from "@/components/panel";
+import { DataTable, type DataColumn } from "@/components/data-table";
+import { EmptyState, ErrorState } from "@/components/empty-state";
+import { Field, Switch } from "@/components/form";
+import { StatusDot } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { Plus, ChevronRight, FolderGit2 } from "lucide-react";
-import { useLiveEvents } from "@/lib/live";
-import { LiveBadge } from "@/components/live-badge";
-import { timeAgo } from "@/lib/format";
-import { cn } from "@/lib/utils";
-import { automationLevel } from "@/lib/automation";
+import { LEVEL_WORDS } from "@/components/repo/repo-header";
+import { useAutoReviewToggle, useGlobalFlags, useRepoHealth } from "@/components/repo/use-repo";
+
+type Row = RepoRow & { health: RepoHealthRow | undefined; level: AutomationLevel };
+
+const DASH = <span className="text-zinc-700">—</span>;
 
 export default function ReposPage() {
   const queryClient = useQueryClient();
-  const {
-    data: repos,
-    isLoading,
-    isError,
-    refetch,
-  } = useQuery({
-    queryKey: ["repos"],
-    queryFn: api.repos.list,
-  });
+  const navigate = useNavigate();
+  const repos = useQuery({ queryKey: ["repos"], queryFn: api.repos.list });
+  const health = useRepoHealth();
+  const { globals } = useGlobalFlags();
+  const [registering, setRegistering] = useState(false);
 
-  // Same query key as the detail page's settings query, so it's usually
-  // already cached — resolves null (inherit) flags the same way there.
-  const { data: settings } = useQuery({ queryKey: ["settings"], queryFn: api.settings.get });
-  const globals = {
-    auto_merge: settings?.auto_merge === "1",
-    refine_enabled: settings?.refine_enabled === "1",
-    implement_enabled: settings?.implement_enabled === "1",
-    auto_ready: settings?.auto_ready === "1",
-  };
-
-  // Global scope: repo CRUD can happen for any repo, not just one we're viewing.
-  const { status, resync } = useLiveEvents(null, (e) => {
+  // Global scope: repo CRUD can happen for any repo, and any run moves health.
+  const { resync } = useLiveEvents(null, (e) => {
     if (e.type === "repo:updated" || e.type === "repo:removed") {
       queryClient.invalidateQueries({ queryKey: ["repos"] });
+    }
+    if (e.type === "review:created" || e.type === "review:updated") {
+      queryClient.invalidateQueries({ queryKey: queryKeys.repoHealth() });
     }
   });
   useEffect(() => {
     if (resync > 0) queryClient.invalidateQueries({ queryKey: ["repos"] });
   }, [resync, queryClient]);
 
-  const [fullName, setFullName] = useState("");
-  const [installId, setInstallId] = useState("");
+  // Failing repos first (most failures on top), then by most recent run;
+  // repos that never ran sink to the bottom, alphabetically.
+  const rows = useMemo<Row[]>(() => {
+    const byName = new Map(health.data?.map((h) => [h.repo_full_name, h]));
+    return (repos.data ?? [])
+      .map((r) => ({ ...r, health: byName.get(r.full_name), level: automationLevel(r, globals) }))
+      .sort((a, b) => {
+        const fa = a.health?.failed_7d ?? 0;
+        const fb = b.health?.failed_7d ?? 0;
+        if ((fa > 0) !== (fb > 0)) return fa > 0 ? -1 : 1;
+        if (fa !== fb) return fb - fa;
+        const la = a.health?.last_run_at ?? 0;
+        const lb = b.health?.last_run_at ?? 0;
+        return lb - la || a.full_name.localeCompare(b.full_name);
+      });
+  }, [repos.data, health.data, globals]);
 
-  const createMut = useMutation({
-    mutationFn: () => api.repos.create({ full_name: fullName, installation_id: Number(installId) }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["repos"] });
-      setFullName("");
-      setInstallId("");
+  const failing = rows.filter((r) => (r.health?.failed_7d ?? 0) > 0).length;
+  const paused = rows.filter((r) => r.enabled !== 1).length;
+
+  const columns: DataColumn<Row>[] = [
+    {
+      key: "repo",
+      header: "Repository",
+      primary: true,
+      cell: (r) => <RepoCell row={r} />,
     },
-    onError: (e: Error) => toast.error("Couldn't register repository", { description: e.message }),
-  });
+    {
+      key: "last",
+      header: "Last run",
+      className: "w-36",
+      cell: (r) => <LastRun row={r} />,
+    },
+    {
+      key: "runs",
+      header: "Runs 7d",
+      numeric: true,
+      className: "w-24",
+      cell: (r) => <Quiet off={r.enabled !== 1}>{r.health ? r.health.runs_7d : DASH}</Quiet>,
+    },
+    {
+      key: "failed",
+      header: "Failed 7d",
+      numeric: true,
+      className: "w-24",
+      cell: (r) =>
+        !r.health ? (
+          DASH
+        ) : r.health.failed_7d > 0 ? (
+          <span className="font-medium text-red-300">{r.health.failed_7d}</span>
+        ) : (
+          <Quiet off={r.enabled !== 1}>
+            <span className="text-zinc-500">0</span>
+          </Quiet>
+        ),
+    },
+    {
+      key: "cost",
+      header: "Cost 7d",
+      numeric: true,
+      hideBelow: "md",
+      className: "w-28",
+      cell: (r) => <Quiet off={r.enabled !== 1}>{r.health ? (formatCost(r.health.cost_7d) ?? DASH) : DASH}</Quiet>,
+    },
+    {
+      key: "auto",
+      header: "Auto-review",
+      className: "w-44",
+      cell: (r) => <AutoReviewCell row={r} />,
+    },
+  ];
+
+  const loading = repos.isPending;
+  const error = repos.isError;
 
   return (
     <div className="space-y-6">
-      <div>
-        <div className="flex items-center gap-2">
-          <h1 className="text-2xl font-bold tracking-tight">Repositories</h1>
-          <LiveBadge status={status} />
-        </div>
-        <p className="text-sm text-zinc-500 mt-1">Repos fouine watches for pull requests.</p>
-      </div>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Register repository</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              createMut.mutate();
-            }}
-            className="flex flex-col sm:flex-row sm:items-end gap-4"
-          >
-            <div className="flex-1 space-y-1.5">
-              <Label htmlFor="full_name">Full name (owner/repo)</Label>
-              <Input
-                id="full_name"
-                placeholder="acme/widgets"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                required
-                pattern="[^/]+/[^/]+"
-              />
-            </div>
-            <div className="sm:w-40 space-y-1.5">
-              <Label htmlFor="installation_id">Installation ID</Label>
-              <Input
-                id="installation_id"
-                type="number"
-                placeholder="12345678"
-                value={installId}
-                onChange={(e) => setInstallId(e.target.value)}
-                required
-              />
-              <p className="text-xs text-zinc-500">
-                From the GitHub App's install page — the number at the end of
-                github.com/settings/installations/&lt;id&gt;.
-              </p>
-            </div>
-            <Button type="submit" disabled={createMut.isPending}>
-              <Plus size={16} />
-              Register
+      <PageHeader
+        title="Repos"
+        meta={
+          repos.data && repos.data.length > 0 ? (
+            <>
+              {repos.data.length} watched
+              {failing > 0 && (
+                <>
+                  {" · "}
+                  <span className="text-red-300">{failing} with failures this week</span>
+                </>
+              )}
+              {paused > 0 && ` · ${paused} paused`}
+            </>
+          ) : (
+            "Repositories fouine watches for pull requests."
+          )
+        }
+        actions={
+          !registering && (
+            <Button variant="outline" size="sm" onClick={() => setRegistering(true)}>
+              <Plus size={14} aria-hidden />
+              Register repository
             </Button>
-          </form>
-        </CardContent>
-      </Card>
+          )
+        }
+      />
 
-      {isLoading ? (
-        <div className="space-y-2">
-          {Array.from({ length: 3 }).map((_, i) => (
-            <div key={i} className="h-12 rounded-md bg-zinc-900/60 animate-pulse" />
-          ))}
-        </div>
-      ) : isError ? (
-        <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-zinc-800 py-16 text-center">
-          <p className="text-sm text-zinc-500">Couldn't load repositories.</p>
-          <Button variant="outline" size="sm" className="mt-3" onClick={() => refetch()}>
-            Retry
-          </Button>
-        </div>
-      ) : !repos?.length ? (
-        <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-zinc-800 py-16 text-center">
-          <FolderGit2 size={28} className="text-zinc-700" />
-          <p className="mt-3 text-sm text-zinc-400">No repositories registered</p>
-          <p className="text-xs text-zinc-500 mt-1">Add one above to get started.</p>
-        </div>
+      {registering && <RegisterForm onClose={() => setRegistering(false)} />}
+
+      {loading ? (
+        <Panel>
+          <TableSkeleton />
+        </Panel>
+      ) : error ? (
+        <ErrorState
+          title="Couldn't load repositories"
+          cause={repos.error}
+          remedy="Check the server is running, then retry."
+          onRetry={() => repos.refetch()}
+          retrying={repos.isFetching}
+        />
+      ) : rows.length === 0 ? (
+        <EmptyState
+          icon={FolderGit2}
+          title="No repositories yet"
+          hint="Install the GitHub App on a repo and fouine registers it. To add one by hand, you need its installation id."
+          action={
+            !registering && (
+              <Button variant="outline" size="sm" onClick={() => setRegistering(true)}>
+                <Plus size={14} aria-hidden />
+                Register repository
+              </Button>
+            )
+          }
+        />
       ) : (
-        <div className="rounded-lg border border-zinc-800 bg-zinc-900/40 overflow-hidden">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Repository</TableHead>
-                <TableHead>Auto-review</TableHead>
-                <TableHead>Installation</TableHead>
-                <TableHead>Model</TableHead>
-                <TableHead className="text-right">Registered</TableHead>
-                <TableHead className="w-8" />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {repos.map((r) => (
-                <RepoRow key={r.full_name} repo={r} globals={globals} />
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+        <Panel>
+          {health.isError && (
+            <p className="border-b border-zinc-800/70 px-gutter py-2 text-label text-zinc-500">
+              Run health didn't load ({health.error.message}).{" "}
+              <button
+                type="button"
+                onClick={() => health.refetch()}
+                className="rounded-sm text-zinc-300 underline-offset-2 hover:underline focus-ring"
+              >
+                Retry
+              </button>
+            </p>
+          )}
+          <DataTable
+            caption="Registered repositories with 7-day run health"
+            columns={columns}
+            rows={rows}
+            rowKey={(r) => r.full_name}
+            onRowClick={(r) => {
+              const [owner, name] = r.full_name.split("/");
+              void navigate({ to: "/repos/$owner/$name", params: { owner, name } });
+            }}
+          />
+        </Panel>
       )}
     </div>
   );
 }
 
-function RepoRow({
-  repo,
-  globals,
-}: {
-  repo: RepoRow;
-  globals: {
-    auto_merge: boolean;
-    refine_enabled: boolean;
-    implement_enabled: boolean;
-    auto_ready: boolean;
-  };
-}) {
-  const [owner, name] = repo.full_name.split("/");
-  const queryClient = useQueryClient();
-  const enabled = repo.enabled === 1;
-  const level = automationLevel(repo, globals);
+const stop = (e: MouseEvent) => e.stopPropagation();
 
-  const toggleMut = useMutation({
-    // Resend the existing prompt/model — the PUT treats omitted fields as null,
-    // so a bare { enabled } would wipe them.
-    mutationFn: (next: boolean) =>
-      api.repos.update(owner, name, {
-        prompt: repo.prompt ?? undefined,
-        model: repo.model ?? undefined,
-        enabled: next ? 1 : 0,
-      }),
-    onMutate: async (next: boolean) => {
-      await queryClient.cancelQueries({ queryKey: ["repos"] });
-      const prev = queryClient.getQueryData<RepoRow[]>(["repos"]);
-      queryClient.setQueryData<RepoRow[]>(["repos"], (old) =>
-        old?.map((r) => (r.full_name === repo.full_name ? { ...r, enabled: next ? 1 : 0 } : r)),
-      );
-      return { prev };
-    },
-    onError: (e: Error, _v, ctx) => {
-      if (ctx?.prev) queryClient.setQueryData(["repos"], ctx.prev);
-      toast.error("Couldn't update repository", { description: e.message });
-    },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["repos"] }),
-  });
+function Quiet({ off, children }: { off: boolean; children: ReactNode }) {
+  return <span className={cn(off && "opacity-50")}>{children}</span>;
+}
+
+function RepoCell({ row }: { row: Row }) {
+  const [owner, name] = row.full_name.split("/");
+  const off = row.enabled !== 1;
+  const markers = [
+    row.prompt && { label: "custom prompt", title: "This repo overrides the review prompt. See its Settings tab." },
+    row.model && { label: "custom model", title: `Reviews run on ${row.model} instead of the global default.` },
+  ].filter((m): m is { label: string; title: string } => !!m);
 
   return (
-    <TableRow>
-      <TableCell>
-        <Link
-          to="/repos/$owner/$name"
-          params={{ owner, name }}
-          className={cn(
-            "font-mono text-sm transition-colors hover:text-ember-300",
-            enabled ? "text-zinc-100" : "text-zinc-500",
-          )}
-        >
-          {repo.full_name}
-        </Link>
-        {level !== "off" && (
-          <span className="ml-2 rounded border border-zinc-700 px-1.5 py-0.5 text-[11px] text-zinc-400">
-            {level}
-          </span>
+    <div className="flex min-w-0 items-center gap-2">
+      {/* Phone only: the stacked row has no Last run column in view. */}
+      <span className="sm:hidden">
+        <StatusDot status={row.health?.last_status ?? "pending"} />
+      </span>
+      <Link
+        to="/repos/$owner/$name"
+        params={{ owner, name }}
+        onClick={stop}
+        className={cn(
+          "min-w-0 truncate rounded-sm font-mono transition-colors focus-ring",
+          off ? "text-zinc-500 hover:text-zinc-300" : "text-zinc-100 hover:text-white",
         )}
-      </TableCell>
-      <TableCell>
-        <Switch
-          checked={enabled}
-          disabled={toggleMut.isPending}
-          onChange={(v) => toggleMut.mutate(v)}
-          label={`Auto-review ${repo.full_name}`}
-        />
-      </TableCell>
-      <TableCell className="text-zinc-400 text-sm tabular-nums">{repo.installation_id}</TableCell>
-      <TableCell className="text-zinc-400 text-sm font-mono">{repo.model ?? "default"}</TableCell>
-      <TableCell className="text-zinc-500 text-sm text-right tabular-nums">
-        {timeAgo(repo.created_at)}
-      </TableCell>
-      <TableCell className="text-zinc-500">
-        <Link
-          to="/repos/$owner/$name"
-          params={{ owner, name }}
-          className="block transition-colors hover:text-zinc-300"
-          aria-label={`Open ${repo.full_name}`}
+      >
+        {row.full_name}
+      </Link>
+      {markers.map((m) => (
+        <span
+          key={m.label}
+          title={m.title}
+          className="hidden shrink-0 cursor-help rounded border border-zinc-800 px-1.5 text-meta text-zinc-500 lg:inline"
         >
-          <ChevronRight size={16} />
-        </Link>
-      </TableCell>
-    </TableRow>
+          {m.label}
+        </span>
+      ))}
+    </div>
   );
 }
 
-function Switch({
-  checked,
-  onChange,
-  disabled,
-  label,
-}: {
-  checked: boolean;
-  onChange: (v: boolean) => void;
-  disabled?: boolean;
-  label: string;
-}) {
+function LastRun({ row }: { row: Row }) {
+  const h = row.health;
+  if (!h?.last_run_at) return <span className="text-zinc-600">Never</span>;
+  // ponytail: RepoHealthRow carries no run id, so this opens the repo's runs
+  // instead of the run itself. Upgrade: add last_run_id to the health query.
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
+    <Link
+      to="/runs"
+      search={{ repo: row.full_name }}
+      onClick={stop}
+      title={`${h.last_status ?? "unknown"}, ${new Date(h.last_run_at * 1000).toLocaleString()}`}
       className={cn(
-        "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-        "disabled:opacity-40 disabled:cursor-not-allowed",
-        checked ? "bg-primary" : "bg-zinc-700",
+        "inline-flex items-center gap-2 rounded-sm tabular-nums transition-colors hover:text-zinc-100 focus-ring",
+        row.enabled !== 1 && "opacity-50",
       )}
     >
-      <span
-        className={cn(
-          "inline-block h-3.5 w-3.5 rounded-full bg-zinc-950 transition-transform",
-          checked ? "translate-x-[18px]" : "translate-x-[3px]",
-        )}
+      <StatusDot status={h.last_status ?? "pending"} />
+      {timeAgo(h.last_run_at)}
+    </Link>
+  );
+}
+
+function AutoReviewCell({ row }: { row: Row }) {
+  const toggle = useAutoReviewToggle(row);
+  const on = row.enabled === 1;
+  const hint = on
+    ? row.level === "custom"
+      ? "Agents set individually in this repo's Settings tab."
+      : AUTOMATION_LEVELS.find((l) => l.value === row.level)?.hint
+    : "Paused: no automatic runs. /fouine commands still work.";
+  return (
+    // stopPropagation on the wrapper: the switch sits inside a clickable row.
+    <div className="flex items-center gap-2.5 sm:justify-start justify-end" onClick={stop}>
+      <Switch
+        checked={on}
+        disabled={toggle.isPending}
+        onCheckedChange={(v) => toggle.mutate(v)}
+        aria-label={`Auto-review ${row.full_name}`}
       />
-    </button>
+      <span title={hint} className={cn("cursor-help truncate text-label", on ? "text-zinc-400" : "text-zinc-600")}>
+        {on ? LEVEL_WORDS[row.level] : "Paused"}
+      </span>
+    </div>
+  );
+}
+
+function RegisterForm({ onClose }: { onClose: () => void }) {
+  const queryClient = useQueryClient();
+  const [fullName, setFullName] = useState("");
+  const [installId, setInstallId] = useState("");
+  const [touched, setTouched] = useState(false);
+  const first = useRef<HTMLInputElement>(null);
+  useEffect(() => first.current?.focus(), []);
+
+  const nameError =
+    touched && !/^[\w.-]+\/[\w.-]+$/.test(fullName.trim())
+      ? "Use owner/name, as in the GitHub URL."
+      : undefined;
+  const idError =
+    touched && !/^\d+$/.test(installId.trim())
+      ? "Digits only, e.g. 12345678."
+      : undefined;
+
+  const create = useMutation({
+    mutationFn: () =>
+      api.repos.create({ full_name: fullName.trim(), installation_id: Number(installId.trim()) }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["repos"] });
+      onClose();
+    },
+  });
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    setTouched(true);
+    if (!/^[\w.-]+\/[\w.-]+$/.test(fullName.trim()) || !/^\d+$/.test(installId.trim())) return;
+    create.mutate();
+  };
+
+  return (
+    <Panel
+      padded
+      label="Register repository"
+      actions={
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close"
+          className="rounded-sm p-0.5 text-zinc-500 transition-colors hover:text-zinc-200 focus-ring"
+        >
+          <X size={14} />
+        </button>
+      }
+    >
+      <form noValidate onSubmit={submit} onKeyDown={(e) => e.key === "Escape" && onClose()} className="space-y-4">
+        <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_18rem]">
+          <Field label="Repository" hint="owner/name, as on GitHub." error={nameError}>
+            <Input
+              ref={first}
+              placeholder="acme/widgets"
+              autoComplete="off"
+              spellCheck={false}
+              className="font-mono"
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+            />
+          </Field>
+          <Field
+            label="Installation id"
+            hint="The number ending the app's installation URL on GitHub."
+            error={idError}
+          >
+            <Input
+              inputMode="numeric"
+              placeholder="12345678"
+              autoComplete="off"
+              className="tabular-nums"
+              value={installId}
+              onChange={(e) => setInstallId(e.target.value)}
+            />
+          </Field>
+        </div>
+        {create.isError && (
+          <p role="alert" className="text-row text-red-300">
+            Couldn't register: {create.error.message}. Check the installation id belongs to an install that
+            can see this repo, then try again.
+          </p>
+        )}
+        <div className="flex items-center justify-end gap-2">
+          <Button type="button" variant="ghost" size="sm" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" size="sm" disabled={create.isPending}>
+            {create.isPending ? "Registering…" : "Register"}
+          </Button>
+        </div>
+      </form>
+    </Panel>
+  );
+}
+
+function TableSkeleton() {
+  const bar = "rounded bg-zinc-800/70 animate-pulse motion-reduce:animate-none";
+  return (
+    <ul aria-busy="true" aria-label="Loading" className="divide-y divide-zinc-800/70">
+      <li className="h-9" />
+      {Array.from({ length: 4 }).map((_, i) => (
+        <li key={i} className="flex items-center gap-6 px-gutter py-row">
+          <div className={cn(bar, "h-3.5")} style={{ width: `${30 - ((i * 7) % 12)}%` }} />
+          <div className={cn(bar, "ml-auto h-3.5 w-16")} />
+          <div className={cn(bar, "hidden h-3.5 w-10 sm:block")} />
+          <div className={cn(bar, "hidden h-3.5 w-10 sm:block")} />
+          <div className={cn(bar, "h-5 w-9 rounded-full")} />
+        </li>
+      ))}
+    </ul>
   );
 }

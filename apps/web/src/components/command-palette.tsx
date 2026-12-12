@@ -2,7 +2,7 @@ import * as React from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Activity, Copy, FolderGit2, RotateCcw, Settings, Square } from "lucide-react";
+import { Activity, Copy, FolderGit2, MessageSquare, RotateCcw, Settings, Square } from "lucide-react";
 import { api, queryKeys, type ReviewRow } from "@/lib/api";
 import { useSuspendHotkeys } from "@/lib/hotkeys";
 import { NAV } from "@/components/shell";
@@ -17,7 +17,8 @@ import {
 } from "@/components/ui/command";
 
 // ⌘K. Pages first (with their `g` chords, so the palette teaches them), then
-// actions on live runs, then repos and runs by search. The run actions read the
+// actions on live runs, then repos and runs by search, and last, for any typed
+// text, "Ask fouine: …" which opens /chat?q=… and sends it. The run actions read the
 // inbox query the shell already keeps warm, so opening the palette costs no
 // request: in-flight runs offer Stop, runs that need you offer Retry.
 
@@ -65,6 +66,10 @@ export function CommandPalette({
   const q = query.trim();
   const isReviewId = /^\d+$/.test(q);
   const showRecentReviews = q.length >= 2;
+  // Anything typed that isn't a run id can go to the chat as a question. Always
+  // offered (forceMount, last), not only on zero matches: "which repo…" also
+  // fuzzy-matches repo names, and that shouldn't hide the ask.
+  const canAsk = q.length >= 2 && !isReviewId;
   const { data: reviews } = useQuery({
     queryKey: ["reviews", { limit: 200 }],
     queryFn: () => api.reviews.query({ limit: 200 }),
@@ -117,7 +122,7 @@ export function CommandPalette({
     <CommandDialog open={open} onOpenChange={onOpenChange}>
       <CommandInput placeholder="Jump to a page, repo or run id…" value={query} onValueChange={setQuery} />
       <CommandList>
-        <CommandEmpty>No results.</CommandEmpty>
+        {!canAsk && <CommandEmpty>No results.</CommandEmpty>}
         <CommandGroup heading="Go to">
           {NAV.map((p) => (
             <CommandItem key={p.to} value={`go ${p.label}`} onSelect={() => go(p.to)}>
@@ -240,6 +245,23 @@ export function CommandPalette({
             Copy current URL
           </CommandItem>
         </CommandGroup>
+        {canAsk && (
+          <CommandGroup heading="Ask" forceMount>
+            <CommandItem
+              forceMount
+              value={`ask fouine ${q}`}
+              onSelect={() => {
+                onOpenChange(false);
+                void navigate({ to: "/chat", search: { q } });
+              }}
+            >
+              <MessageSquare />
+              <span className="flex-1 truncate">
+                Ask fouine: <span className="text-zinc-300">{q}</span>
+              </span>
+            </CommandItem>
+          </CommandGroup>
+        )}
       </CommandList>
     </CommandDialog>
   );

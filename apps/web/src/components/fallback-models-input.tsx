@@ -84,13 +84,13 @@ export function FallbackModelsInput({ id, value, onChange, emptyHint }: Props) {
 
   return (
     <div className="space-y-3">
-      {value.length === 0 && emptyHint && <p className="text-sm text-zinc-500">{emptyHint}</p>}
+      {value.length === 0 && emptyHint && <p className="text-row text-zinc-500">{emptyHint}</p>}
       <ol className="space-y-3">
         {value.map((spec, i) => (
           // On a phone the move/remove buttons drop under the input (indented past
           // the row number) so the input gets the full width for long model ids.
           <li key={keys.current[i]} className="flex flex-wrap items-start gap-x-2 gap-y-1 sm:flex-nowrap">
-            <span className="w-5 shrink-0 pt-2 text-right text-sm tabular-nums text-zinc-500">
+            <span className="w-5 shrink-0 pt-2 text-right text-row tabular-nums text-zinc-500">
               {i + 1}.
             </span>
             <div className="min-w-0 shrink grow basis-[calc(100%-1.75rem)] space-y-1.5 sm:max-w-md sm:basis-0">

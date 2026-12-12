@@ -2,6 +2,7 @@ import {
   Bar,
   BarChart as RBarChart,
   CartesianGrid,
+  Cell,
   LabelList,
   XAxis,
   YAxis,
@@ -35,13 +36,15 @@ const ROW_HEIGHT = 24;
 const LABEL_MAX_CHARS = 26;
 const shortLabel = (s: string) => (s.length > LABEL_MAX_CHARS ? `${s.slice(0, LABEL_MAX_CHARS - 1)}…` : s);
 
-const config: ChartConfig = { value: { label: "value", color: "var(--color-primary)" } };
+const DEFAULT_FILL = "bg-zinc-500";
 
 export function BarChart({
   bars,
   height = "h-40",
   layout,
   unit,
+  fill,
+  highlight,
 }: {
   bars: BarChartBar[];
   height?: string;
@@ -49,11 +52,26 @@ export function BarChart({
   layout?: BarLayout;
   /** What the value counts, for the tooltip when a bar has no `title`. */
   unit?: string;
+  /**
+   * Bar colour as a Tailwind bg utility. Default: a warm neutral — ember is
+   * kept for the bar under the pointer and `highlight`, never a whole chart
+   * (the One Ember Rule).
+   */
+  fill?: string;
+  /** Key of the one bar to paint ember (e.g. today) when `fill` is neutral. */
+  highlight?: string;
 }) {
+  const config: ChartConfig = { value: { label: "value", color: fillOf(fill ?? DEFAULT_FILL) } };
+  const cells = highlight
+    ? (rows: BarChartBar[]) =>
+        rows.map((b) => (
+          <Cell key={b.key} fill={b.key === highlight ? "var(--color-ember-500)" : "var(--color-value)"} />
+        ))
+    : () => null;
   const form = layout ?? barLayout(bars.map((b) => b.key));
   const { shown, hidden } = capBars(bars, form);
   const note = hidden > 0 && (
-    <p className="text-muted-foreground mt-1 text-[0.7rem] tabular-nums">
+    <p className="text-muted-foreground mt-1 text-meta tabular-nums">
       {hidden} more not drawn
     </p>
   );
@@ -95,6 +113,7 @@ export function BarChart({
                 activeBar={{ fill: "var(--color-ember-400)" }}
                 isAnimationActive={false}
               >
+                {cells(shown)}
                 <LabelList
                   dataKey="value"
                   position="right"
@@ -150,7 +169,9 @@ export function BarChart({
               radius={[3, 3, 0, 0]}
               activeBar={{ fill: "var(--color-ember-400)" }}
               isAnimationActive={false}
-            />
+            >
+              {cells(shown)}
+            </Bar>
           </RBarChart>
         </ChartContainer>
       </Measured>
@@ -260,7 +281,7 @@ export function StackedBarChart({
         </ChartContainer>
       </Measured>
       {hidden > 0 && (
-        <p className="text-muted-foreground mt-1 text-[0.7rem] tabular-nums">{hidden} more not drawn</p>
+        <p className="text-muted-foreground mt-1 text-meta tabular-nums">{hidden} more not drawn</p>
       )}
     </div>
   );

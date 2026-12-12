@@ -9,6 +9,7 @@ import {
   FolderGit2,
   Inbox,
   LogOut,
+  MessageSquare,
   Search,
   Settings,
   type LucideIcon,
@@ -22,7 +23,7 @@ import { LiveIndicator } from "@/components/live-badge";
 import { cn } from "@/lib/utils";
 
 // The app shell: desktop sidebar, mobile header + bottom tab bar, and the
-// global `g` chords. Six destinations, in this order, everywhere (sidebar,
+// global `g` chords. Seven destinations, in this order, everywhere (sidebar,
 // mobile bar, palette, ? sheet) — the keyboard contract in issue #200.
 
 export interface NavItem {
@@ -30,7 +31,7 @@ export interface NavItem {
   label: string;
   chord: string;
   icon: LucideIcon;
-  /** Pathname test for "this section is current" (Insights spans three routes). */
+  /** Pathname test for "this section is current" (Insights spans two routes). */
   match: (pathname: string) => boolean;
 }
 
@@ -42,6 +43,7 @@ export const NAV: NavItem[] = [
   { to: "/repos", label: "Repos", chord: "g p", icon: FolderGit2, match: under("/repos") },
   { to: "/agents", label: "Agents", chord: "g a", icon: Bot, match: under("/agents") },
   { to: "/insights/stats", label: "Insights", chord: "g n", icon: ChartNoAxesColumn, match: under("/insights") },
+  { to: "/chat", label: "Ask", chord: "g c", icon: MessageSquare, match: under("/chat") },
   { to: "/settings", label: "Settings", chord: "g s", icon: Settings, match: under("/settings") },
 ];
 
@@ -49,18 +51,19 @@ export const NAV: NavItem[] = [
 // block of content that grows and lets <main> scroll. Exact pathname match
 // (trailing slash ignored). Build is deliberately NOT here: it is a long page
 // that lets <main> scroll, and bounding it would push its tail under the bar.
-const FULL_HEIGHT_ROUTES = ["/insights/chat"];
+const FULL_HEIGHT_ROUTES = ["/chat"];
 
 export function isFullHeightRoute(pathname: string): boolean {
   return FULL_HEIGHT_ROUTES.includes(pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname);
 }
 
-// Settings lives in the mobile header instead of the bar: five tabs is the
-// most a 375px bar holds with 11px labels and 44px targets.
-const MOBILE_TABS = NAV.filter((n) => n.to !== "/settings");
+// Ask and Settings live in the mobile header instead of the bar: five tabs is
+// the most a 375px bar holds with 11px labels and 44px targets.
+const MOBILE_TABS = NAV.filter((n) => n.to !== "/settings" && n.to !== "/chat");
 const SETTINGS = NAV.find((n) => n.to === "/settings")!;
+const ASK = NAV.find((n) => n.to === "/chat")!;
 
-/** Binds the six `g` chords. Mount once, in the shell. */
+/** Binds the seven `g` chords. Mount once, in the shell. */
 export function useNavHotkeys() {
   const navigate = useNavigate();
   const go = (to: string) => () => void navigate({ to });
@@ -71,6 +74,7 @@ export function useNavHotkeys() {
   useHotkey(NAV[3]!.chord, go(NAV[3]!.to), { label: NAV[3]!.label, group: "Go to" });
   useHotkey(NAV[4]!.chord, go(NAV[4]!.to), { label: NAV[4]!.label, group: "Go to" });
   useHotkey(NAV[5]!.chord, go(NAV[5]!.to), { label: NAV[5]!.label, group: "Go to" });
+  useHotkey(NAV[6]!.chord, go(NAV[6]!.to), { label: NAV[6]!.label, group: "Go to" });
   useShortcutHint("mod+k", "Command palette", "General");
 }
 
@@ -240,6 +244,7 @@ export function MobileHeader({
   onOpenPalette: () => void;
 }) {
   const settingsActive = SETTINGS.match(pathname);
+  const askActive = ASK.match(pathname);
   const icon = "grid size-11 place-items-center rounded-md transition-colors focus-ring";
   return (
     <header className="flex shrink-0 items-center justify-between border-b border-zinc-800/80 bg-zinc-950 pt-[env(safe-area-inset-top)] pr-[max(0.25rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] md:hidden">
@@ -259,6 +264,14 @@ export function MobileHeader({
         >
           <Search size={18} aria-hidden />
         </button>
+        <Link
+          to={ASK.to}
+          aria-label="Ask fouine"
+          aria-current={askActive ? "page" : undefined}
+          className={cn(icon, askActive ? "bg-ember-950/40 text-ember-300" : "text-zinc-400 hover:text-zinc-100")}
+        >
+          <MessageSquare size={18} aria-hidden />
+        </Link>
         <Link
           to={SETTINGS.to}
           aria-label="Settings"

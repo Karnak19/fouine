@@ -42,7 +42,7 @@ declare module "@tanstack/react-router" {
 // mobile tab bar, which only works because the padding sits at the end of the
 // scrolled content.
 //
-// Chat (/insights/chat, see FULL_HEIGHT_ROUTES in components/shell.tsx) is the
+// Chat (/chat, see FULL_HEIGHT_ROUTES in components/shell.tsx) is the
 // opposite: the thread viewport scrolls internally and the composer sticks to
 // its bottom, so this box must have a *bounded* height for `h-full` inside it
 // to mean anything (`flex-1 min-h-0`). The tab-bar clearance then has to be
@@ -240,7 +240,7 @@ const agentsRoute = createRoute({
 });
 
 // --- insights -----------------------------------------------------------------
-// A layout route: the Stats / Chat / Build tab bar, then the screen.
+// A layout route: the Stats / Build tab bar, then the screen.
 const insightsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/insights",
@@ -260,13 +260,6 @@ const statsRoute = createRoute({
   validateSearch: validateStatsSearch,
   staticData: { title: () => "Stats" },
 });
-// No validateSearch: this page is deliberately not filter-driven.
-const chatRoute = createRoute({
-  getParentRoute: () => insightsRoute,
-  path: "chat",
-  component: lazyRouteComponent(() => import("./chat")),
-  staticData: { title: () => "Chat" },
-});
 // Lazy like chat and stats, and for a sharper reason: json-render and the
 // whole build registry must not land in the shell bundle for the majority of
 // visits that never open this page.
@@ -283,11 +276,12 @@ const statsRedirect = createRoute({
     throw redirect({ to: "/insights/stats", search: search as RawSearch, replace: true });
   },
 });
-const chatRedirect = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/chat",
+// Chat lived under Insights for a while; it has its own nav item again.
+const insightsChatRedirect = createRoute({
+  getParentRoute: () => insightsRoute,
+  path: "chat",
   beforeLoad: ({ search }) => {
-    throw redirect({ to: "/insights/chat", search: search as RawSearch, replace: true });
+    throw redirect({ to: "/chat", search: search as RawSearch, replace: true });
   },
 });
 const buildRedirect = createRoute({
@@ -296,6 +290,19 @@ const buildRedirect = createRoute({
   beforeLoad: ({ search }) => {
     throw redirect({ to: "/insights/build", search: search as RawSearch, replace: true });
   },
+});
+
+// --- ask (chat) ------------------------------------------------------------------
+// Lazy: streamdown/shiki stay out of the shell bundle. The only search param is
+// `q`, a question handed over by the palette ("Ask fouine: …"): the page sends
+// it once on mount, then drops it from the URL so a reload doesn't resend.
+const chatRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/chat",
+  component: lazyRouteComponent(() => import("./chat")),
+  validateSearch: (search: RawSearch): { q?: string } =>
+    typeof search.q === "string" && search.q.trim() ? { q: search.q } : {},
+  staticData: { title: () => "Ask" },
 });
 
 const settingsRoute = createRoute({
@@ -313,13 +320,13 @@ export const routeTree = rootRoute.addChildren([
   repoRoute,
   repoSettingsRoute,
   agentsRoute,
-  insightsRoute.addChildren([insightsIndexRoute, statsRoute, chatRoute, buildRoute]),
+  insightsRoute.addChildren([insightsIndexRoute, statsRoute, buildRoute, insightsChatRedirect]),
+  chatRoute,
   settingsRoute,
   // Retired URLs, redirect-only.
   reviewsRedirect,
   reviewDetailRedirect,
   prRedirect,
   statsRedirect,
-  chatRedirect,
   buildRedirect,
 ]);

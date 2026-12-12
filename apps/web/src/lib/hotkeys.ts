@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { getHotkeyManager, useHotkey as useLibHotkey, useHotkeyRegistrations } from "@tanstack/react-hotkeys";
+import type { PlatformHotkeys, RawHotkeyChord } from "@tanstack/react-hotkeys";
 
-// Keyboard primitives for the dashboard. Two hooks, no dependency:
+// Keyboard primitives for the dashboard, a thin layer over TanStack Hotkeys
+// (@tanstack/react-hotkeys). Screens only see this file's API:
 //
-//   useHotkey("g i", goInbox)          // a chord: g, then i within a second
+//   useHotkey("g i", goInbox)          // a sequence: g, then i within a second
 //   useHotkey(["j", "arrowdown"], next)
 //   useHotkey("mod+enter", submit, { allowInInputs: true })
 //
@@ -11,42 +14,50 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSy
 //
 // Key specs are lowercase `KeyboardEvent.key` names ("j", "enter", "escape",
 // "arrowdown", "?", "/") joined to modifiers with "+" ("shift+r", "mod+k" —
-// mod is ⌘ on macOS, Ctrl elsewhere). A space separates the steps of a chord.
+// mod is ⌘ on macOS, Ctrl elsewhere). A space separates the steps of a
+// sequence. toHotkey() turns them into the library's form.
 //
-// Every binding is inert (the keyboard contract, issue #200):
-//   - while the user is typing (input, textarea, select, contenteditable),
-//     unless `allowInInputs` is set; and while an IME composes;
-//   - when Ctrl, ⌘ or Alt is held and the spec didn't ask for it, so ⌘R, ⌘L
-//     and friends stay with the browser (Shift alone is fine: "?" needs it);
-//   - while hotkeys are suspended: any open dialog (Radix `role=dialog` with
-//     data-state=open, or a native <dialog open>) suspends them automatically,
-//     and anything else modal calls useSuspendHotkeys(open).
-//
-// Give a binding a `label` (and `group`) and it shows up in the `?` sheet
-// (ShortcutSheet, components/shortcut-sheet.tsx) for as long as it's mounted.
+// What the library does for us (the keyboard contract, issue #200):
+//   - skips keys while the user types in an input, textarea, select or
+//     contenteditable (ignoreInputs), and during IME composition;
+//   - matches modifiers exactly, so "j" stays off ⌘J/Ctrl+J and ⌘R, ⌘L stay
+//     with the browser ("?" still matches with its implicit Shift);
+//   - sequences: the key that continues a started "g …" belongs to it and
+//     never also fires a single-key hotkey (`g r` on Runs doesn't retry);
+//   - suspension: useSuspendHotkeys activates an exclusive scope, which
+//     silences every other hotkey.
+// What stays local: an open Radix/native dialog suspends hotkeys on its own
+// (the library only routes Escape to overlays), checked on each key press;
+// and hints for keys bound elsewhere (useShortcutHint) in the `?` sheet.
+
+declare module "@tanstack/hotkeys" {
+  interface HotkeyMeta {
+    /** Our spec strings, "|"-joined, so the ? sheet can render <Kbd keys>. */
+    specs?: string;
+    /** Whether the binding is enabled and labelled, i.e. listed in the sheet. */
+    listed?: boolean;
+  }
+}
 
 // --- suspension ------------------------------------------------------------
 
-let suspendCount = 0;
-
-/** Suspend every hotkey while `active` — for overlays that aren't a Radix dialog. */
+/** Suspend every hotkey while `active` — for overlays that aren't a dialog. */
 export function useSuspendHotkeys(active: boolean) {
+  const id = useId();
   useEffect(() => {
     if (!active) return;
-    suspendCount++;
-    return () => {
-      suspendCount--;
-    };
-  }, [active]);
+    // A distinct scope per caller: the library warns on stacking one exclusive scope twice.
+    return getHotkeyManager().activateScope(`suspend${id}`, { exclusive: true });
+  }, [active, id]);
 }
 
+/** True while any dialog is open: Radix (data-state=open) or a native <dialog open>. */
 export function hotkeysSuspended(): boolean {
-  if (suspendCount > 0) return true;
   if (typeof document === "undefined") return false;
   return document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], dialog[open]') != null;
 }
 
-// --- registry (feeds the ? sheet) ------------------------------------------
+// --- the ? sheet --------------------------------------------------------------
 
 export interface RegisteredShortcut {
   id: string;
@@ -56,32 +67,42 @@ export interface RegisteredShortcut {
   group: string;
 }
 
-const registry = new Map<string, RegisteredShortcut>();
-let snapshot: RegisteredShortcut[] = [];
-const listeners = new Set<() => void>();
-
-function publish() {
-  // Same label in the same group (two lists both binding j) shows once.
-  const seen = new Set<string>();
-  snapshot = [...registry.values()].filter((s) => {
-    const k = `${s.group}\u0000${s.label}`;
-    if (seen.has(k)) return false;
-    seen.add(k);
-    return true;
-  });
-  for (const l of listeners) l();
+// Hints: shortcuts listed but bound elsewhere (the ⌘K palette, Enter on a row).
+const hints = new Map<string, RegisteredShortcut>();
+let hintSnapshot: RegisteredShortcut[] = [];
+const hintListeners = new Set<() => void>();
+function publishHints() {
+  hintSnapshot = [...hints.values()];
+  for (const l of hintListeners) l();
 }
 
-/** Everything currently bound with a label, in registration order. */
+/** Everything currently bound with a label, plus hints, in registration order. */
 export function useRegisteredShortcuts(): RegisteredShortcut[] {
-  return useSyncExternalStore(
+  const registrations = useHotkeyRegistrations();
+  const hinted = useSyncExternalStore(
     (cb) => {
-      listeners.add(cb);
-      return () => listeners.delete(cb);
+      hintListeners.add(cb);
+      return () => hintListeners.delete(cb);
     },
-    () => snapshot,
-    () => snapshot,
+    () => hintSnapshot,
+    () => hintSnapshot,
   );
+  return useMemo(() => {
+    const bound: RegisteredShortcut[] = [];
+    for (const r of registrations) {
+      const m = r.options.meta;
+      if (r.alternateOf || !m?.listed || !m.name || !m.specs) continue;
+      bound.push({ id: r.id, keys: m.specs.split("|"), label: m.name, group: m.group ?? "General" });
+    }
+    // Same label in the same group (two lists both binding j) shows once.
+    const seen = new Set<string>();
+    return [...bound, ...hinted].filter((s) => {
+      const k = `${s.group}\u0000${s.label}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  }, [registrations, hinted]);
 }
 
 /**
@@ -93,11 +114,11 @@ export function useShortcutHint(keys: string | string[], label: string, group = 
   const specKey = Array.isArray(keys) ? keys.join("|") : keys;
   useEffect(() => {
     if (!enabled) return;
-    registry.set(id, { id, keys: specKey.split("|"), label, group });
-    publish();
+    hints.set(id, { id, keys: specKey.split("|"), label, group });
+    publishHints();
     return () => {
-      registry.delete(id);
-      publish();
+      hints.delete(id);
+      publishHints();
     };
   }, [id, specKey, label, group, enabled]);
 }
@@ -105,7 +126,7 @@ export function useShortcutHint(keys: string | string[], label: string, group = 
 // --- binding ----------------------------------------------------------------
 
 export interface HotkeyOptions {
-  /** Default true. A disabled hotkey doesn't listen at all. */
+  /** Default true. A disabled hotkey never fires. */
   enabled?: boolean;
   /** Default true: the key is consumed, so the page doesn't also scroll. */
   preventDefault?: boolean;
@@ -116,10 +137,6 @@ export interface HotkeyOptions {
   /** Sheet section: "Go to", "List", "General"… Default "General". */
   group?: string;
 }
-
-const CHORD_TIMEOUT_MS = 1000;
-
-const IS_MAC = typeof navigator !== "undefined" && /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent);
 
 /** True when the event comes from somewhere the user types text. */
 export function isTypingTarget(target: EventTarget | null): boolean {
@@ -134,85 +151,63 @@ export function isTypingTarget(target: EventTarget | null): boolean {
   return target.getAttribute("role") === "combobox" || target.getAttribute("role") === "textbox";
 }
 
-interface Step {
-  key: string;
-  mod: boolean;
-  ctrl: boolean;
-  meta: boolean;
-  alt: boolean;
-  shift: boolean;
-}
+// Our lowercase names → the library's KeyboardEvent.key casing.
+const NAMED_KEYS: Record<string, string> = {
+  arrowdown: "ArrowDown",
+  arrowup: "ArrowUp",
+  arrowleft: "ArrowLeft",
+  arrowright: "ArrowRight",
+  enter: "Enter",
+  escape: "Escape",
+  esc: "Escape",
+  tab: "Tab",
+  space: "Space",
+  backspace: "Backspace",
+  delete: "Delete",
+  home: "Home",
+  end: "End",
+  pageup: "PageUp",
+  pagedown: "PageDown",
+  plus: "+",
+};
 
-function parseStep(spec: string): Step {
-  const parts = spec.toLowerCase().split("+");
-  // "shift++" style is not supported; "+" itself is written as "plus".
-  const key = parts.pop()!.replace(/^plus$/, "+").replace(/^space$/, " ");
+function toChord(step: string): RawHotkeyChord {
+  const parts = step.toLowerCase().split("+");
+  const raw = parts.pop()!;
+  const key = NAMED_KEYS[raw] ?? (raw.length === 1 ? raw.toUpperCase() : raw);
   const has = (m: string) => parts.includes(m);
   return { key, mod: has("mod"), ctrl: has("ctrl"), meta: has("meta") || has("cmd"), alt: has("alt"), shift: has("shift") };
 }
 
-function matches(step: Step, e: KeyboardEvent): boolean {
-  if (e.key.toLowerCase() !== step.key) return false;
-  const wantMeta = step.meta || (step.mod && IS_MAC);
-  const wantCtrl = step.ctrl || (step.mod && !IS_MAC);
-  if (e.metaKey !== wantMeta || e.ctrlKey !== wantCtrl || e.altKey !== step.alt) return false;
-  // Shift only counts for letters: "?" already implies shift on most layouts,
-  // so a spec of "?" must not require the user to "not hold shift".
-  if (/^[a-z]$/.test(step.key)) return e.shiftKey === step.shift;
-  return step.shift ? e.shiftKey : true;
+/** "g i" → a sequence, "mod+k" → a chord; several specs → one hotkey with alternates. */
+function toHotkey(specs: string[]): PlatformHotkeys {
+  const [first, ...rest] = specs.map((spec) => {
+    const steps = spec.trim().split(/\s+/).map(toChord);
+    return steps.length === 1 ? steps[0]! : steps;
+  });
+  return { default: first!, alternates: rest };
 }
 
-/** Bind one or more key specs (or chords) to a handler for the component's lifetime. */
+/** Bind one or more key specs (or sequences) to a handler for the component's lifetime. */
 export function useHotkey(
   keys: string | string[],
   handler: (e: KeyboardEvent) => void,
   { enabled = true, preventDefault = true, allowInInputs = false, label, group }: HotkeyOptions = {},
 ) {
-  const handlerRef = useRef(handler);
-  useLayoutEffect(() => {
-    handlerRef.current = handler;
-  });
   const specKey = Array.isArray(keys) ? keys.join("|") : keys;
-  useShortcutHint(keys, label ?? "", group, enabled && label != null);
-
-  useEffect(() => {
-    if (!enabled) return;
-    const chords = specKey.split("|").map((c) => c.trim().split(/\s+/).map(parseStep));
-    // Per-chord progress: how many steps already matched, and when.
-    const progress = chords.map(() => ({ at: 0, time: 0 }));
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || (e.repeat && chords.every((c) => c.length > 1))) return;
-      if (!allowInInputs && isTypingTarget(e.target)) return;
-      if (hotkeysSuspended()) return;
-      // Bare modifier presses never advance or reset a chord.
-      if (["shift", "control", "alt", "meta"].includes(e.key.toLowerCase())) return;
-      const now = performance.now();
-      for (let i = 0; i < chords.length; i++) {
-        const chord = chords[i]!;
-        const p = progress[i]!;
-        if (p.at > 0 && now - p.time > CHORD_TIMEOUT_MS) p.at = 0;
-        if (matches(chord[p.at]!, e)) {
-          p.at++;
-          p.time = now;
-          if (p.at === chord.length) {
-            p.at = 0;
-            if (preventDefault) e.preventDefault();
-            handlerRef.current(e);
-            return;
-          }
-          // A chord prefix is consumed so "g" doesn't also trigger something else.
-          if (preventDefault) e.preventDefault();
-        } else {
-          // Restart: this key may itself be the chord's first step.
-          p.at = matches(chord[0]!, e) ? 1 : 0;
-          p.time = now;
-        }
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [specKey, enabled, preventDefault, allowInInputs]);
+  const hotkey = useMemo(() => toHotkey(specKey.split("|")), [specKey]);
+  useLibHotkey(hotkey, (e) => handler(e), {
+    // Read on every key press, so a dialog opening mid-session silences us.
+    enabled: () => enabled && !hotkeysSuspended(),
+    preventDefault,
+    // Don't stop propagation (the old engine never did) and step aside when
+    // another listener already handled the key, e.g. a Radix menu's arrows.
+    stopPropagation: false,
+    ignoreDefaultPrevented: true,
+    // true, not 'auto': 'auto' lets Escape and mod chords through in fields.
+    ignoreInputs: !allowInInputs,
+    meta: { name: label, group: group ?? "General", specs: specKey, listed: enabled && label != null },
+  });
 }
 
 export interface ListNavigationOptions<T> {

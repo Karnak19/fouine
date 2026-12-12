@@ -91,7 +91,7 @@ export function DonutChart({
           <span className="text-lg font-semibold leading-none text-zinc-100 tabular-nums">
             {formatValue(total)}
           </span>
-          <span className="mt-1 text-[0.7rem] text-zinc-500">{unit}</span>
+          <span className="mt-1 text-meta text-zinc-500">{unit}</span>
         </div>
       </div>
       <ul className="min-w-0 max-w-64 flex-1 space-y-1.5 text-xs">
