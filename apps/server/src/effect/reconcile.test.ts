@@ -23,6 +23,8 @@ function row(partial: { id: number } & Partial<ReviewRow>): ReviewRow {
     finished_model: null,
     check_run_id: 77,
     patch_id: null,
+    output_number: null,
+    output_url: null,
     attempt: 0,
     created_at: NOW - 7200,
     completed_at: null,

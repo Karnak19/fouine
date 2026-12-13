@@ -48,11 +48,11 @@ const FollowupSuggestionsRow: FC = () => {
       className="aui-thread-followup-suggestions -my-1 w-full overflow-x-auto py-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       style={{ maskImage, WebkitMaskImage: maskImage }}
     >
-      <div className="mx-auto flex min-h-8 w-max items-center gap-2 px-0.5">
+      <div className="flex min-h-8 w-max items-center gap-2 px-0.5">
         {suggestions.map((suggestion, idx) => (
           <ThreadPrimitive.Suggestion
             key={idx}
-            className="aui-thread-followup-suggestion bg-background hover:bg-muted/80 rounded-full border px-3 py-1 text-sm whitespace-nowrap transition-colors ease-in"
+            className="aui-thread-followup-suggestion cursor-pointer rounded-md border border-zinc-800 bg-zinc-900/40 px-2.5 py-1 text-row whitespace-nowrap text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-zinc-100 focus-ring"
             prompt={suggestion.prompt}
             method="replace"
             autoSend

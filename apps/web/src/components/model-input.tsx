@@ -59,14 +59,14 @@ export function ModelInput({ id, value, onChange, placeholder }: Props) {
           </option>
         ))}
       </datalist>
-      <p className="text-xs text-zinc-500">
+      <p className="text-row text-zinc-500">
         {all
           ? `Every provider on models.dev (${data?.total ?? 0} models).`
           : `${data?.providers.join(", ") || "No provider configured"} — ${data?.total ?? 0} models.`}{" "}
         <Button
           type="button"
           variant="ghost"
-          className="h-auto p-0 underline hover:bg-transparent hover:text-zinc-300"
+          className="h-auto p-0 text-row font-normal text-zinc-400 underline underline-offset-2 hover:bg-transparent hover:text-zinc-200"
           onClick={() => setAll(!all)}
         >
           {all ? "Only configured providers" : "Show all providers"}

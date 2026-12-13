@@ -34,7 +34,7 @@ Two settings, global with a per-repo override — same pattern as the deny-test-
 - **Auto-merge** — on/off. Off by default.
 - **Merge method** — `merge`, `squash`, or `rebase`. Defaults to `squash`.
 
-Both live in the dashboard's settings page and on each repo's detail page.
+Both live in the **Automation** section of the dashboard's **Settings** page, and in the **Automation** section of each repo's **Settings** tab.
 
 ## Arming: automatic
 

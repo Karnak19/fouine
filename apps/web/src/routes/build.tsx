@@ -2,9 +2,12 @@ import * as React from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import { JSONUIProvider, Renderer, useJsonRenderMessage } from "@json-render/react";
-import { AlertTriangle, ChevronRight, Loader2, RotateCcw, Sparkles, Square } from "lucide-react";
+import { AlertTriangle, ChevronRight, CornerDownLeft, Loader2, RotateCcw, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { Kbd } from "@/components/kbd";
+import { SectionLabel } from "@/components/panel";
+import { ErrorState } from "@/components/empty-state";
 import {
   referencedDatasetKeys,
   sanitizeSpec,
@@ -15,6 +18,7 @@ import {
 } from "@/build/catalog";
 import { BuildDataProvider, registry } from "@/build/registry";
 import { errorText, previousFromDashboard } from "@/build/previous";
+import { buildView, promptToSend } from "@/build/view";
 
 // One sentence in, a whole dashboard out — and the next sentence edits it.
 //
@@ -65,30 +69,34 @@ function SqlDisclosure({ datasets }: { datasets: BuildDataset[] }) {
   const [open, setOpen] = React.useState(false);
   if (datasets.length === 0) return null;
   return (
-    <div className="mt-8 rounded-lg border border-border bg-card/40">
+    <div className="mt-8 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900/40">
       <button
         type="button"
+        aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2 px-4 py-3 text-left text-xs text-zinc-400 hover:text-zinc-200"
+        className="flex w-full cursor-pointer items-center gap-2 px-gutter py-row text-left text-row text-zinc-400 transition-colors hover:text-zinc-200 focus-ring focus-visible:-outline-offset-2"
       >
-        <ChevronRight size={14} className={`transition-transform ${open ? "rotate-90" : ""}`} />
-        The SQL behind this — {datasets.length} quer{datasets.length === 1 ? "y" : "ies"}
+        <ChevronRight size={14} aria-hidden className={`transition-transform ${open ? "rotate-90" : ""}`} />
+        The SQL behind this
+        <span className="text-zinc-600 tabular-nums">
+          {datasets.length} quer{datasets.length === 1 ? "y" : "ies"}
+        </span>
       </button>
       {open && (
-        <div className="space-y-4 border-t border-border px-4 py-3">
+        <div className="space-y-4 border-t border-zinc-800 px-gutter py-3">
           {datasets.map((d) => (
             <div key={d.key} className="min-w-0">
-              <div className="flex flex-wrap items-baseline gap-x-2 text-xs">
+              <div className="flex flex-wrap items-baseline gap-x-2 text-label">
                 <span className="font-medium text-zinc-300">{d.title}</span>
-                <code className="text-zinc-500">{d.key}</code>
+                <code className="font-mono text-zinc-500">{d.key}</code>
                 <span className="text-zinc-600 tabular-nums">
                   {d.rowCount} row{d.rowCount === 1 ? "" : "s"} · {d.ms}ms
                 </span>
               </div>
-              <pre className="mt-1.5 overflow-x-auto rounded bg-zinc-950/60 p-2.5 text-[0.7rem] leading-relaxed text-zinc-400">
+              <pre className="mt-1.5 overflow-x-auto rounded-md border border-zinc-800 bg-zinc-950/60 p-2.5 font-mono text-label leading-relaxed text-zinc-400">
                 {d.sql}
               </pre>
-              {d.note && <p className="text-destructive/90 mt-1 text-[0.7rem]">{d.note}</p>}
+              {d.note && <p className="mt-1 text-label text-amber-300/80">{d.note}</p>}
             </div>
           ))}
         </div>
@@ -100,10 +108,10 @@ function SqlDisclosure({ datasets }: { datasets: BuildDataset[] }) {
 function Notes({ notes }: { notes: string[] }) {
   if (notes.length === 0) return null;
   return (
-    <div className="border-destructive/40 bg-destructive/5 mt-6 space-y-1 rounded-lg border px-3 py-2">
+    <div className="mt-6 space-y-1 rounded-lg border border-dashed border-zinc-700 px-gutter py-2.5">
       {notes.map((n) => (
-        <p key={n} className="flex items-start gap-2 text-xs text-zinc-300">
-          <AlertTriangle className="text-destructive mt-px size-3.5 shrink-0" />
+        <p key={n} className="flex items-start gap-2 text-row text-zinc-300">
+          <AlertTriangle aria-hidden className="mt-0.5 size-3.5 shrink-0 text-amber-400" />
           <span className="min-w-0 break-words">{n}</span>
         </p>
       ))}
@@ -127,7 +135,7 @@ function PromptChips({ prompts, pending }: { prompts: readonly string[]; pending
       {prompts.map((p, i) => (
         <li
           key={`${i}-${p}`}
-          className="max-w-full truncate rounded-full border border-border bg-card/60 px-2.5 py-0.5 text-xs text-zinc-300"
+          className="max-w-full truncate rounded-md bg-zinc-800/80 px-2 py-0.5 text-label text-zinc-300"
           title={p}
         >
           {p}
@@ -135,7 +143,7 @@ function PromptChips({ prompts, pending }: { prompts: readonly string[]; pending
       ))}
       {pending && (
         <li
-          className="flex max-w-full items-center gap-1.5 truncate rounded-full border border-dashed border-zinc-600 px-2.5 py-0.5 text-xs text-zinc-400"
+          className="flex max-w-full items-center gap-1.5 truncate rounded-md border border-dashed border-zinc-700 px-2 py-0.5 text-label text-zinc-400"
           title={pending}
         >
           <Loader2 size={11} className="shrink-0 animate-spin motion-reduce:hidden" />
@@ -199,7 +207,7 @@ function Dashboard({
     // shown above it so nothing the server said is lost.
     return (
       <div className="min-w-0">
-        <div className="text-muted-foreground mb-4 flex items-center gap-2 text-sm">
+        <div role="status" className="mb-4 flex items-center gap-2 text-row text-zinc-400">
           {streaming ? (
             <>
               <Loader2 size={15} className="animate-spin motion-reduce:hidden" />
@@ -207,8 +215,8 @@ function Dashboard({
             </>
           ) : (
             <>
-              <AlertTriangle className="text-destructive size-3.5 shrink-0" />
-              The refinement came back with nothing to draw, so the previous dashboard is still shown.
+              <AlertTriangle aria-hidden className="size-3.5 shrink-0 text-amber-400" />
+              The refinement came back with nothing to draw. The previous dashboard is still shown.
             </>
           )}
         </div>
@@ -221,7 +229,7 @@ function Dashboard({
   return (
     <div className="min-w-0">
       {empty ? (
-        <div className="text-muted-foreground flex items-center gap-2 py-10 text-sm">
+        <div role="status" className="flex items-center gap-2 py-10 text-row text-zinc-400">
           {streaming ? (
             <>
               <Loader2 size={15} className="animate-spin motion-reduce:hidden" />
@@ -256,6 +264,9 @@ function userText(m: UIMessage | undefined): string {
 export default function BuildPage() {
   const [draft, setDraft] = React.useState("");
   const [committed, setCommitted] = React.useState<Committed | null>(null);
+  // The refine prompt last sent against an accepted dashboard, or null. Only
+  // while this is set may the page say a refinement came back empty (#138).
+  const [refineAsked, setRefineAsked] = React.useState<string | null>(null);
   const { messages, sendMessage, status, error, setMessages, stop } = useChat({
     transport: new DefaultChatTransport({
       api: "/api/build",
@@ -287,7 +298,8 @@ export default function BuildPage() {
   const onSettled = React.useCallback(
     (settled: UIMessage, spec: SanitizedSpec["spec"], datasets: Record<string, BuildDataset>) => {
       const current = committedRef.current;
-      // Each answer is accepted once. Re-rendering the same one must not
+      // Each answer is accepted once — by id, not by object: useChat hands
+      // back a new object for the same message, and re-accepting it would
       // append its prompt to the chips a second time.
       if (current?.answer.id === settled.id) return;
       const prompts = [...(current?.previous.prompts ?? []), askedRef.current].filter(Boolean);
@@ -296,17 +308,19 @@ export default function BuildPage() {
         messages: messagesRef.current,
         previous: previousFromDashboard(spec, datasets, prompts),
       });
+      setRefineAsked(null);
     },
     [],
   );
 
   const submit = (text: string) => {
-    const prompt = text.trim();
-    if (!prompt || busy) return;
+    const prompt = promptToSend(text, busy);
+    if (!prompt) return;
     // With nothing on screen this is a build and the thread is wiped. With a
     // dashboard accepted, the thread is reset to it (dropping any refine that
     // was stopped or came back empty) and the new prompt refines it.
     setMessages(committed ? committed.messages : []);
+    setRefineAsked(committed ? prompt : null);
     setDraft("");
     void sendMessage({ text: prompt }, committed ? { body: { previous: committed.previous } } : undefined);
   };
@@ -316,115 +330,127 @@ export default function BuildPage() {
     // The half-streamed answer is discarded: the accepted dashboard is what
     // stays, exactly as it was.
     if (committed) setMessages(committed.messages);
+    setRefineAsked(null);
   };
 
   const startOver = () => {
     if (busy) void stop();
     setMessages([]);
     setCommitted(null);
+    setRefineAsked(null);
     setDraft("");
   };
 
   const refining = committed !== null;
-  const showing = answer ?? committed?.answer;
+  const { showing, fallback } = buildView({ answer, committed, refineAsked });
   // The prompts the dashboard on screen is the product of, plus the one in flight.
   const applied = committed?.previous.prompts ?? [];
   const pending = busy && askedText ? askedText : null;
+  const canSend = promptToSend(draft, busy) !== null;
 
   return (
-    <div className="mx-auto w-full max-w-5xl min-w-0">
-      <h1 className="text-2xl font-bold tracking-tight">Build</h1>
-      <p className="mt-1 text-sm text-zinc-500">
-        Describe a dashboard and it is composed from your review data. Every number comes from a SQL query
-        you can read underneath. Once it is on screen, the next sentence edits it.
-      </p>
-
+    <div className="min-w-0 space-y-7">
       <form
-        className="mt-6"
         onSubmit={(e) => {
           e.preventDefault();
           submit(draft);
         }}
+        className="space-y-2"
       >
+        <label htmlFor="build-prompt" className="sr-only">
+          {refining ? "Refine this dashboard" : "Describe a dashboard"}
+        </label>
         <Textarea
+          id="build-prompt"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
-            // Enter builds, shift+Enter is a newline — same as the composer.
+            // Enter builds, shift+Enter is a newline — same as the chat composer.
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
               submit(draft);
             }
           }}
           rows={2}
-          placeholder={refining ? "Refine this dashboard…" : "Reviews per day this month and the five most expensive PRs"}
+          placeholder={
+            refining ? "Add a cost-per-repo table, drop the status chart…" : "Reviews per day this month and the five most expensive PRs"
+          }
           className="min-h-[4.5rem] resize-none"
         />
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <Button type="submit" disabled={busy || draft.trim() === ""} className="gap-1.5">
-            {busy ? <Loader2 size={15} className="animate-spin motion-reduce:hidden" /> : <Sparkles size={15} />}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="submit" disabled={!canSend}>
+            {busy && <Loader2 size={15} aria-hidden className="animate-spin motion-reduce:hidden" />}
             {busy ? (refining ? "Refining…" : "Building…") : refining ? "Refine" : "Build"}
           </Button>
           {busy && (
             <Button type="button" variant="outline" onClick={stopRun} className="gap-1.5">
-              <Square size={13} />
+              <Square size={12} aria-hidden />
               Stop
             </Button>
           )}
           {(refining || answer) && (
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={startOver}
-              className="gap-1.5 text-zinc-400 hover:text-zinc-100"
-            >
-              <RotateCcw size={13} />
+            <Button type="button" variant="ghost" onClick={startOver} className="gap-1.5 text-zinc-400 hover:text-zinc-100">
+              <RotateCcw size={13} aria-hidden />
               Start over
             </Button>
           )}
-          {!answer &&
-            !refining &&
-            EXAMPLES.map((e) => (
-              <Button
-                key={e}
-                type="button"
-                variant="ghost"
-                onClick={() => submit(e)}
-                disabled={busy}
-                className="h-auto rounded-md px-2.5 py-1.5 text-xs font-normal text-zinc-400 hover:text-zinc-100"
-              >
-                {e}
-              </Button>
-            ))}
+          <p className="ml-auto hidden items-center gap-1.5 text-meta text-zinc-600 sm:flex">
+            <Kbd keys="enter" /> {refining ? "refine" : "build"}
+            <span className="ms-1.5" />
+            <Kbd keys="shift+enter" /> new line
+          </p>
         </div>
       </form>
 
-      {error && (
-        <div className="border-destructive/40 bg-destructive/5 mt-6 flex items-start gap-2 rounded-lg border px-3 py-2 text-xs text-zinc-300">
-          <AlertTriangle className="text-destructive mt-px size-3.5 shrink-0" />
-          <span className="min-w-0 break-words">{errorText(error)}</span>
+      {!answer && !refining && !error && (
+        <div className="space-y-2.5">
+          <SectionLabel>Try</SectionLabel>
+          <ul className="divide-y divide-zinc-800/70 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900/40">
+            {EXAMPLES.map((e) => (
+              <li key={e}>
+                <button
+                  type="button"
+                  onClick={() => submit(e)}
+                  disabled={busy}
+                  className="group/example flex w-full cursor-pointer items-center gap-3 px-gutter py-row text-left text-row text-zinc-300 transition-colors hover:bg-zinc-800/40 hover:text-zinc-100 focus-ring focus-visible:-outline-offset-2 disabled:pointer-events-none disabled:opacity-50"
+                >
+                  <span className="min-w-0 flex-1 truncate">{e}</span>
+                  <CornerDownLeft
+                    aria-hidden
+                    className="size-3.5 shrink-0 text-zinc-600 opacity-0 transition-opacity group-hover/example:opacity-100 group-focus-visible/example:opacity-100"
+                  />
+                </button>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
+      {error && (
+        <ErrorState
+          title={refining ? "The refinement failed" : "The build failed"}
+          cause={errorText(error)}
+          remedy={refining ? "The previous dashboard is unchanged. Edit the prompt and send it again." : "Check the chat model in Settings, then send the prompt again."}
+        />
+      )}
+
       {(asked || showing) && (
-        <div className="mt-8 border-t border-border pt-6">
+        <div className="space-y-4 border-t border-zinc-800 pt-6">
           <PromptChips prompts={applied} pending={pending} />
-          <div className="mt-4">
-            {showing ? (
-              <Dashboard
-                key={showing.id}
-                message={showing}
-                streaming={busy && showing === answer}
-                fallback={showing !== committed?.answer ? committed : null}
-                onSettled={onSettled}
-              />
-            ) : (
-              <div className="text-muted-foreground flex items-center gap-2 py-10 text-sm">
-                <Loader2 size={15} className="animate-spin motion-reduce:hidden" />
-                Querying the database…
-              </div>
-            )}
-          </div>
+          {showing ? (
+            <Dashboard
+              key={showing.id}
+              message={showing}
+              streaming={busy && showing === answer}
+              fallback={fallback}
+              onSettled={onSettled}
+            />
+          ) : (
+            <div role="status" className="flex items-center gap-2 py-10 text-row text-zinc-400">
+              <Loader2 size={15} aria-hidden className="animate-spin motion-reduce:hidden" />
+              Querying the database…
+            </div>
+          )}
         </div>
       )}
     </div>

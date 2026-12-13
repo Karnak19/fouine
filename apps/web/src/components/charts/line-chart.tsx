@@ -13,7 +13,8 @@ export interface LinePoint {
 /** Past this many points a dot per point is noise; the line carries it. */
 export const DOTS_UP_TO = 30;
 
-const config: ChartConfig = { value: { label: "value", color: "var(--color-primary)" } };
+// A warm light neutral line; ember only marks the point under the pointer.
+const config: ChartConfig = { value: { label: "value", color: "var(--color-zinc-300)" } };
 
 export function LineChart({
   points,

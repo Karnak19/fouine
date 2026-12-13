@@ -46,7 +46,7 @@ function ChartBody({ result }: { result: Extract<RenderChartResult, { ok: true }
         <StackedBarChart height="h-32" bars={bars} />
         {/* A legend is required the moment there are two series — the title can
             only name one thing. */}
-        <div className="text-muted-foreground mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[0.7rem]">
+        <div className="text-muted-foreground mt-2 flex flex-wrap gap-x-3 gap-y-1 text-meta">
           {ranked.map((s) => (
             <LegendDot key={s} className={seriesColor(s, ranked)} label={legend(s)} />
           ))}
@@ -114,7 +114,7 @@ export const ChartToolUI: ToolCallMessagePartComponent<RenderChartArgs, RenderCh
         ) : (
           <div className="flex flex-col px-4 pt-4 pb-3">
             <ChartBody result={result} />
-            <div className="text-muted-foreground mt-2 flex flex-wrap gap-x-2 text-[0.7rem] tabular-nums">
+            <div className="text-muted-foreground mt-2 flex flex-wrap gap-x-2 text-meta tabular-nums">
               <span>
                 {result.rowCount} row{result.rowCount === 1 ? "" : "s"} · {result.ms}ms
               </span>

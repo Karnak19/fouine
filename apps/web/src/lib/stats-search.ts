@@ -19,7 +19,9 @@ export interface StatsSearch {
   to?: string;
   repo?: string;
   model?: string;
-  status?: Status;
+  // `status` used to filter the run table at the foot of the page. The table
+  // moved to /runs (which has its own status filter), so an old ?status= link
+  // just drops it here.
 }
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
@@ -39,7 +41,6 @@ const day = (v: unknown) => (isDay(v) ? v : undefined);
 
 export function validateStatsSearch(raw: Record<string, unknown>): StatsSearch {
   const range = RANGES.find((r) => r === raw.range && r !== DEFAULT_RANGE);
-  const status = STATUSES.find((s) => s === raw.status);
   const from = day(raw.from);
   const to = day(raw.to);
   return {
@@ -49,6 +50,5 @@ export function validateStatsSearch(raw: Record<string, unknown>): StatsSearch {
     to,
     repo: str(raw.repo),
     model: str(raw.model),
-    status,
   };
 }

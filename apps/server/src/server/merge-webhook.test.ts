@@ -1,6 +1,6 @@
 import { test, expect, mock, beforeEach } from "bun:test";
 import { createHmac } from "node:crypto";
-import { mergeArms, repos } from "~/db";
+import { mergeArms, prOutcomes, repos } from "~/db";
 
 const SECRET = process.env.GITHUB_WEBHOOK_SECRET!;
 
@@ -214,6 +214,45 @@ test("pull_request closed drops the arm silently (no comment)", async () => {
 
   expect(mergeArms.get.get({ $repo: full, $pr: 9 })).toBeNull();
   expect(createComment).not.toHaveBeenCalled();
+});
+
+test("pull_request closed+merged records the outcome and still drops the arm", async () => {
+  const full = "acme/outcome-merged";
+  mergeArms.arm.run({ $repo: full, $pr: 11, $sha: "sha", $by: "fouine" });
+
+  const pull = {
+    number: 11,
+    title: "t",
+    draft: false,
+    head: { ref: "feature", sha: "sha" },
+    base: { ref: "main", sha: "base" },
+  };
+  await dispatch("pull_request", {
+    action: "closed",
+    installation: { id: 1 },
+    repository: { full_name: full },
+    pull_request: { ...pull, merged: true },
+  });
+
+  // #117's cleanup is untouched by the new outcome write.
+  expect(mergeArms.get.get({ $repo: full, $pr: 11 })).toBeNull();
+  expect(prOutcomes.get.get({ $repo: full, $pr: 11 })?.merged).toBe(1);
+
+  // Reopened: no outcome any more. Closed unmerged: merged = 0.
+  await dispatch("pull_request", {
+    action: "reopened",
+    installation: { id: 1 },
+    repository: { full_name: full },
+    pull_request: pull,
+  });
+  expect(prOutcomes.get.get({ $repo: full, $pr: 11 })).toBeNull();
+  await dispatch("pull_request", {
+    action: "closed",
+    installation: { id: 1 },
+    repository: { full_name: full },
+    pull_request: { ...pull, merged: false },
+  });
+  expect(prOutcomes.get.get({ $repo: full, $pr: 11 })?.merged).toBe(0);
 });
 
 test("pull_request_review submitted re-evaluates an armed PR", async () => {

@@ -31,7 +31,58 @@
   --color-ember-500: oklch(0.7 0.16 55);
   --color-ember-600: oklch(0.62 0.15 52);
   --color-ember-800: oklch(0.42 0.1 50);
+  --color-ember-900: oklch(0.33 0.075 51);
   --color-ember-950: oklch(0.25 0.05 52);
+
+  /* Run status grammar — one source for every pill, dot and row. Ember is
+     running (alive), emerald done, red failed, sky skipped (nothing ran, so a
+     cool "nothing to see" rather than a result), zinc pending. */
+  --color-status-running: oklch(0.76 0.15 60);
+  --color-status-done: oklch(0.765 0.177 163.2);
+  --color-status-failed: oklch(0.704 0.191 22.2);
+  --color-status-skipped: oklch(0.746 0.16 232.7);
+  --color-status-pending: oklch(0.58 0.007 72);
+  /* Connection health (SSE). A different green from "done" on purpose — the
+     Two Greens Rule: one is a run outcome, this is the pipe being up. */
+  --color-live: oklch(0.8 0.17 145);
+
+  /* Type scale — six steps, named for their job. Use these instead of
+     text-[0.7rem]-style one-offs.
+       meta 11  chips, kbd, tiny column labels
+       label 12 section/stat labels, secondary row text, timestamps
+       row 13   list-row primary text, table cells, form hints
+       body 14  prose, inputs, buttons
+       title 18 panel/settings section titles
+       headline 24 page titles */
+  --text-meta: 0.6875rem;
+  --text-meta--line-height: 1rem;
+  --text-label: 0.75rem;
+  --text-label--line-height: 1rem;
+  --text-row: 0.8125rem;
+  --text-row--line-height: 1.25rem;
+  --text-body: 0.875rem;
+  --text-body--line-height: 1.375rem;
+  --text-title: 1.125rem;
+  --text-title--line-height: 1.5rem;
+  --text-title--letter-spacing: -0.02em;
+  --text-headline: 1.5rem;
+  --text-headline--line-height: 2rem;
+  --text-headline--letter-spacing: -0.025em;
+
+  /* Widths: max-w-content for every page body, max-w-form for a settings
+     column (720px reads as one form, not a spreadsheet). */
+  --container-content: 72rem;
+  --container-form: 45rem;
+
+  /* Row rhythm: px-gutter py-row for every list/table row (16px / 10px), so
+     rows stop drifting between py-2, 2.5, 3 and 3.5. */
+  --spacing-gutter: 1rem;
+  --spacing-row: 0.625rem;
+
+  /* The panel surface as one opaque colour (zinc-900 at 40% over the page),
+     for places that can't stack a translucent layer: StatStrip cells,
+     sticky table headers. */
+  --color-surface: oklch(0.176 0.008 67);
 
   /* shadcn semantic tokens, re-tinted warm. Primary + ring carry the ember. */
   --color-background: oklch(0.16 0.008 66);
@@ -55,6 +106,26 @@
   --color-ring: oklch(0.7 0.16 55);
 }
 
+html {
+  color-scheme: dark;
+  /* Warm scrollbars instead of the OS grey. */
+  scrollbar-color: var(--color-zinc-700) transparent;
+}
+
+::selection {
+  background: color-mix(in oklch, var(--color-ember-500) 32%, transparent);
+  color: var(--color-zinc-50);
+}
+
+input, textarea, [contenteditable] {
+  caret-color: var(--color-ember-400);
+}
+
+/* Data never wobbles: every table and <time> is tabular. */
+table, time, kbd {
+  font-variant-numeric: tabular-nums;
+}
+
 body {
   font-family: system-ui, -apple-system, sans-serif;
   background: var(--color-background);
@@ -72,9 +143,23 @@ h1, h2, h3 {
   50% { opacity: 0.35; }
 }
 
+/* The only breathing element: a running status dot. */
+@utility pulse-running {
+  animation: fouine-pulse 1.4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .fouine-pulse, [class*="animate-[fouine-pulse"] {
     animation: none;
+  }
+  /* Kill every remaining animation and transition, the press-scale and smooth
+     scroll included. Durations go near zero rather than `none` so end-state
+     listeners (and final keyframes) still fire. */
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 

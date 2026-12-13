@@ -22,32 +22,36 @@ const QueryStatsToolUI: ToolCallMessagePartComponent<{ sql?: string }, string> =
   status,
 }) => {
   const sql = args?.sql ?? argsText;
+  const running = status.type === "running";
 
   return (
     <ToolFallbackRoot>
-      <ToolFallbackTrigger toolName="query_stats" status={status} />
+      <ToolFallbackTrigger
+        toolName="query_stats"
+        status={status}
+        title={running ? "Querying the database" : "Queried the database"}
+      />
       <ToolFallbackContent>
         <ToolFallbackError status={status} />
-        {sql && (
-          <div>
-            <p className="text-muted-foreground text-xs font-medium">Query</p>
-            <pre className="bg-muted/50 text-foreground/90 mt-1 overflow-x-auto rounded-md p-2.5 font-mono text-xs whitespace-pre-wrap">
-              {sql}
-            </pre>
-          </div>
-        )}
+        {sql && <Block label="Query">{sql}</Block>}
         {result !== undefined && (
-          <div>
-            <p className="text-muted-foreground text-xs font-medium">Rows</p>
-            <pre className="bg-muted/50 text-foreground/90 mt-1 overflow-x-auto rounded-md p-2.5 text-xs whitespace-pre-wrap tabular-nums">
-              {typeof result === "string" ? result : JSON.stringify(result, null, 2)}
-            </pre>
-          </div>
+          <Block label="Rows">{typeof result === "string" ? result : JSON.stringify(result, null, 2)}</Block>
         )}
       </ToolFallbackContent>
     </ToolFallbackRoot>
   );
 };
+
+function Block({ label, children }: { label: string; children: string }) {
+  return (
+    <div className="min-w-0">
+      <p className="text-meta font-medium uppercase tracking-wide text-zinc-500">{label}</p>
+      <pre className="mt-1 max-h-72 overflow-auto rounded-md border border-zinc-800 bg-zinc-950/60 p-2.5 font-mono text-label whitespace-pre-wrap text-zinc-300 tabular-nums">
+        {children}
+      </pre>
+    </div>
+  );
+}
 
 /**
  * The renderers for the chat's tools, keyed by the name the model calls.

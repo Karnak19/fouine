@@ -71,6 +71,14 @@ export class DbService extends Effect.Service<DbService>()("app/DbService", {
         publishReviewEvent("updated", id);
       }),
 
+    // The PR this run opened or updated (implementer). Published: the
+    // dashboard links it.
+    setOutput: (id: number, number: number, url: string): Effect.Effect<void, DatabaseError> =>
+      attempt("reviews.setOutput", () => {
+        reviews.setOutput.run({ $id: id, $number: number, $url: url });
+        publishReviewEvent("updated", id);
+      }),
+
     // No event published: the check run id is reaper bookkeeping, nothing in
     // the UI reads it.
     setCheckRun: (id: number, checkRunId: number): Effect.Effect<void, DatabaseError> =>

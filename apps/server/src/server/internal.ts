@@ -4,7 +4,7 @@ import { config } from "~/config";
 import { findings, repos, reviews, type ReviewRow } from "~/db";
 import { getInstallationOctokit } from "~/github";
 import { resolveAutoReady, resolveImplementLabel } from "~/settings";
-import { publishFindings } from "~/server/events";
+import { publishFindings, publishReviewEvent } from "~/server/events";
 import { latestChecks } from "~/merge/decide";
 import {
   formatCiResults,
@@ -79,7 +79,7 @@ async function clientFor(repoFullName: string): Promise<Octokit> {
 }
 
 interface StoredFinding {
-  kind: "inline" | "summary" | "comment";
+  kind: "inline" | "summary" | "comment" | "proposal";
   body: string;
   event?: string;
   path?: string;
@@ -109,6 +109,16 @@ function persistFindings(review: ReviewRow, list: StoredFinding[]): void {
     });
   }
   publishFindings(review.id, review.repo_full_name);
+}
+
+// The improver's proposal, kept on fouine's side so the dashboard can show
+// what was proposed without a GitHub round-trip: the PR on the run row, the
+// summary (the PR body minus footer) as a 'proposal' finding. No path, so it
+// stays out of topFiles; no severity, so it stays out of every severity count.
+function recordProposal(review: ReviewRow, number: number, url: string, summary: string): void {
+  reviews.setOutput.run({ $id: review.id, $number: number, $url: url });
+  publishReviewEvent("updated", review.id);
+  persistFindings(review, [{ kind: "proposal", body: summary }]);
 }
 
 // Appended to every review body server-side, so the LLM can't drop it. Reaches
@@ -558,6 +568,7 @@ export const internalRoutes = new Elysia({ prefix: "/internal" })
             pull_number: open.data[0].number,
             body: prBody,
           });
+          recordProposal(review, open.data[0].number, open.data[0].html_url, summary);
           return { text: `Updated existing proposal PR: ${open.data[0].html_url}` };
         }
         const pr = await octokit.rest.pulls.create({
@@ -568,6 +579,7 @@ export const internalRoutes = new Elysia({ prefix: "/internal" })
           base: defaultBranch,
           body: prBody,
         });
+        recordProposal(review, pr.data.number, pr.data.html_url, summary);
         return { text: `Opened proposal PR: ${pr.data.html_url}` };
       } catch (err) {
         set.status = 502;

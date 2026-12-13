@@ -28,7 +28,7 @@ features:
     details: Posts review summaries and line-level comments directly on your PRs, just like a human reviewer.
   - icon: "\U0001F4CA"
     title: Dashboard
-    details: Web UI to manage repos, configure prompts, review history, and retry failed reviews.
+    details: An inbox of what needs you, every agent run with filters, repo health, the agent loop, insights and a chat. Keyboard-first, with a ⌘K palette.
   - icon: "\u26A1"
     title: Trigger on demand
     details: Automatic reviews on PR open/sync/reopen. Comment /fouine on any PR to trigger a manual review.

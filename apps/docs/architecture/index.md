@@ -179,7 +179,7 @@ them away from `onmessage` and the client never sees keepalive traffic.
 
 `GET /api/events?repo=owner/name` filters the stream server-side to that repo
 only (no query param = all repos). The repo page opens a scoped connection, the
-dashboard/reviews pages open the unscoped one. Authorization is the same model
+Inbox and Runs pages (and the sidebar's live counts) open the unscoped one. Authorization is the same model
 as the rest of the app: the `/api` OAuth gate (when enabled) admits the user,
 and the repo filter guarantees a client only receives events for the repo it
 asked for — it can't subscribe to another repository's events by guessing ids.

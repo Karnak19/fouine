@@ -1,13 +1,18 @@
 import { treaty } from "@elysiajs/eden";
 import type { App } from "~/server/api";
 import type {
+  AgentKind,
   AgentStatsRow,
   DailyStatsRow,
   FindingRow,
   FindingsDailyRow,
+  InboxResponse,
+  LoopStats,
   ModelStatsRow,
   ProjectStatsRow,
+  ProposalRow,
   ReliabilityRow,
+  RepoHealthRow,
   RepoRow,
   ReviewRow,
   SeverityStatsRow,
@@ -23,13 +28,22 @@ import type {
 // interfaces, so Eden already infers them structurally — re-exporting is
 // just a convenience import path for components.
 export type {
+  AgentKind,
+  AgentRunRow,
   AgentStatsRow,
   DailyStatsRow,
   FindingRow,
   FindingsDailyRow,
+  HealthSummary,
+  InboxResponse,
+  LoopStats,
   ModelStatsRow,
+  NeedsYouRow,
+  ProducedRow,
   ProjectStatsRow,
+  ProposalRow,
   ReliabilityRow,
+  RepoHealthRow,
   RepoRow,
   ReviewRow,
   SeverityStatsRow,
@@ -107,6 +121,12 @@ export type ReviewStatus = "pending" | "running" | "completed" | "failed" | "ski
 
 export interface ReviewsQuery extends StatsQuery {
   status?: ReviewStatus;
+  // One agent across all its triggers ("review" = every PR trigger).
+  agent?: AgentKind;
+  // One PR (or issue, for refine/implement) number; pair it with `repo`.
+  pr?: number;
+  // Keyset cursor: rows with id < before. Pass the last row's id for page 2.
+  before?: number;
   limit?: number;
 }
 
@@ -193,6 +213,17 @@ export interface Settings {
   channel_health?: string;
 }
 
+// Query keys for the lot-0b endpoints. Each sits under the prefix the existing
+// live-event handlers already invalidate (["reviews"], ["repos"], ["agents"]),
+// so a review:created/updated nudge refreshes them with no new wiring.
+export const queryKeys = {
+  inbox: (repo?: string) => ["reviews", "inbox", repo ?? null] as const,
+  repoHealth: () => ["repos", "health"] as const,
+  loop: (q: StatsQuery) => ["agents", "loop", q] as const,
+  proposals: (q: StatsQuery & { limit?: number }) => ["agents", "proposals", q] as const,
+  runs: (q: ReviewsQuery) => ["reviews", q] as const,
+};
+
 // Route query objects go straight to Eden — it drops null/undefined keys
 // itself, same "no filter" behavior the old hand-rolled qs() gave us.
 function statsQuery(q: StatsQuery) {
@@ -249,6 +280,12 @@ export const api = {
       unwrap<{ ok: boolean }>(await c.repos({ owner })({ name }).refine({ issue }).post()),
     implement: async (owner: string, name: string, issue: number) =>
       unwrap<{ ok: boolean }>(await c.repos({ owner })({ name }).implement({ issue }).post()),
+    // Every repo: last run (status + time), runs/failures/cost over 7 days.
+    health: async () => unwrap<RepoHealthRow[]>(await c.repos.health.get()),
+  },
+  // Home screen: running now, needs you, produced (7d), 24h health.
+  inbox: {
+    get: async (repo?: string) => unwrap<InboxResponse>(await c.inbox.get({ query: { repo } })),
   },
   reviews: {
     list: async () => unwrap<ReviewRow[]>(await c.reviews.get()),
@@ -256,7 +293,16 @@ export const api = {
     // react-query queryFn (which would otherwise pass its context as filters).
     query: async (q: ReviewsQuery) =>
       unwrap<ReviewRow[]>(
-        await c.reviews.get({ query: { ...statsQuery(q), status: q.status, limit: q.limit } }),
+        await c.reviews.get({
+          query: {
+            ...statsQuery(q),
+            status: q.status,
+            agent: q.agent,
+            pr: q.pr,
+            before: q.before,
+            limit: q.limit,
+          },
+        }),
       ),
     get: async (id: number) => unwrap<ReviewRow>(await c.reviews({ id }).get()),
     findings: async (id: number) =>
@@ -281,6 +327,14 @@ export const api = {
     // agents. Same range/repo/model filters as the /stats siblings.
     query: async (q: StatsQuery) =>
       unwrap<{ agents: AgentStatsRow[] }>(await c.agents.get({ query: statsQuery(q) })),
+    // Closed-loop stage counts. No range = all-time, like /stats.
+    loop: async (q: StatsQuery) =>
+      unwrap<LoopStats>(await c.agents.loop.get({ query: statsQuery(q) })),
+    // Completed improver runs with their REVIEW.md proposal, newest first.
+    proposals: async (q: StatsQuery & { limit?: number }) =>
+      unwrap<ProposalRow[]>(
+        await c.agents.proposals.get({ query: { ...statsQuery(q), limit: q.limit } }),
+      ),
   },
   models: {
     // Server-side filtered and capped — the full models.dev catalog is ~1MB.

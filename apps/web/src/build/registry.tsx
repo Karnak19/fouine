@@ -94,7 +94,7 @@ function WithDataset({
 
 function Caption({ dataset }: { dataset: BuildDataset }) {
   return (
-    <div className="text-muted-foreground mt-2 flex flex-wrap gap-x-2 text-[0.7rem] tabular-nums">
+    <div className="text-muted-foreground mt-2 flex flex-wrap gap-x-2 text-meta tabular-nums">
       <span>
         {dataset.rowCount} row{dataset.rowCount === 1 ? "" : "s"} · {dataset.ms}ms
       </span>
@@ -145,16 +145,16 @@ export const { registry } = defineRegistry(buildCatalog, {
 
     Text: ({ props }) =>
       props.variant === "heading" ? (
-        <h2 className="text-xl font-semibold tracking-tight text-zinc-100">{props.content}</h2>
+        <h2 className="text-title font-semibold tracking-tight text-zinc-100">{props.content}</h2>
       ) : props.variant === "subheading" ? (
-        <h3 className="text-xs font-medium uppercase tracking-wide text-zinc-500">{props.content}</h3>
+        <h3 className="text-label font-medium uppercase tracking-wide text-zinc-500">{props.content}</h3>
       ) : (
-        <p className="text-sm text-zinc-400">{props.content}</p>
+        <p className="text-row text-zinc-400">{props.content}</p>
       ),
 
     Note: ({ props }) => (
       <div
-        className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs ${
+        className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-row ${
           props.tone === "warning"
             ? "border-destructive/40 bg-destructive/5 text-zinc-300"
             : "border-border bg-card/40 text-muted-foreground"
@@ -216,7 +216,7 @@ export const { registry } = defineRegistry(buildCatalog, {
             <>
               <StackedBarChart height="h-32" bars={bars} />
               {/* A legend is required the moment there are two series. */}
-              <div className="text-muted-foreground mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[0.7rem]">
+              <div className="text-muted-foreground mt-2 flex flex-wrap gap-x-3 gap-y-1 text-meta">
                 {ranked.map((s) => (
                   <LegendDot key={s} className={seriesColor(s, ranked)} label={legend(s)} />
                 ))}
@@ -251,6 +251,9 @@ export const { registry } = defineRegistry(buildCatalog, {
           const cols = (props.columns ?? []).filter((c) => d.columns.includes(c));
           const shown = cols.length > 0 ? cols : d.columns;
           const rows = d.rows.slice(0, MAX_TABLE_ROWS);
+          // A column whose every value is a number reads as data: right-aligned,
+          // header included, so the digits line up (DESIGN.md, the Tabular Rule).
+          const numeric = new Set(shown.filter((c) => rows.every((r) => r[c] == null || typeof r[c] === "number")));
           return (
             // Its own overflow box, or a wide table pushes the whole page
             // sideways on a phone.
@@ -259,7 +262,12 @@ export const { registry } = defineRegistry(buildCatalog, {
                 <TableHeader>
                   <TableRow>
                     {shown.map((c) => (
-                      <TableHead key={c}>{c}</TableHead>
+                      <TableHead
+                        key={c}
+                        className={`h-9 px-gutter text-meta font-medium uppercase tracking-wide whitespace-nowrap text-zinc-500 ${numeric.has(c) ? "text-right" : ""}`}
+                      >
+                        {c}
+                      </TableHead>
                     ))}
                   </TableRow>
                 </TableHeader>
@@ -267,7 +275,10 @@ export const { registry } = defineRegistry(buildCatalog, {
                   {rows.map((r, i) => (
                     <TableRow key={i}>
                       {shown.map((c) => (
-                        <TableCell key={c} className="tabular-nums">
+                        <TableCell
+                          key={c}
+                          className={`px-gutter py-row text-row tabular-nums ${numeric.has(c) ? "text-right text-zinc-200" : "text-zinc-300"}`}
+                        >
                           {r[c] == null ? "—" : String(r[c])}
                         </TableCell>
                       ))}

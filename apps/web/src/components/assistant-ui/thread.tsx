@@ -19,6 +19,8 @@ import {
 } from "@/components/assistant-ui/tool-group";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
 import { Button } from "@/components/ui/button";
+import { Kbd } from "@/components/kbd";
+import { SectionLabel } from "@/components/panel";
 import { cn } from "@/lib/utils";
 import {
   ActionBarMorePrimitive,
@@ -44,6 +46,7 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   CopyIcon,
+  CornerDownLeftIcon,
   DownloadIcon,
   MicIcon,
   MoreHorizontalIcon,
@@ -110,12 +113,12 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
 
   return (
     <ThreadPrimitive.Root
-      className="aui-root aui-thread-root bg-background @container flex h-full flex-col"
+      className="aui-root aui-thread-root @container flex h-full flex-col"
       style={{
-        ["--thread-max-width" as string]: "44rem",
-        ["--composer-bg" as string]:
-          "color-mix(in oklab, var(--color-muted) 30%, var(--color-background))",
-        ["--composer-radius" as string]: "1.5rem",
+        // Left-aligned under the page header rather than centred: the column
+        // starts where "Insights" starts, and stops at a readable measure.
+        ["--thread-max-width" as string]: "48rem",
+        ["--composer-radius" as string]: "0.5rem",
         ["--composer-padding" as string]: "8px",
       }}
     >
@@ -125,21 +128,19 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
         // scrolled. "bottom" follows the stream instead.
         turnAnchor="bottom"
         data-slot="aui_thread-viewport"
-        className="relative flex flex-1 flex-col overflow-x-auto overflow-y-scroll scroll-smooth"
+        className="relative flex flex-1 flex-col overflow-x-auto overflow-y-auto scroll-smooth"
       >
-        <div
-          className={cn(
-            "mx-auto flex w-full max-w-(--thread-max-width) flex-1 flex-col px-4 pt-4",
-            isEmpty && "justify-center",
-          )}
-        >
+        {/* No horizontal padding: text lines up with the page title above.
+            The empty view sits at the top like a prompt, not floated in the
+            middle of the screen. */}
+        <div className="flex w-full max-w-(--thread-max-width) flex-1 flex-col">
           <AuiIf condition={isNewChatView}>
             <Welcome />
           </AuiIf>
 
           <div
             data-slot="aui_message-group"
-            className="mb-14 flex flex-col gap-y-6 empty:hidden"
+            className="mb-10 flex flex-col gap-y-6 empty:hidden"
           >
             <ThreadPrimitive.Messages>
               {() => <ThreadMessage />}
@@ -148,9 +149,8 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
 
           <ThreadPrimitive.ViewportFooter
             className={cn(
-              "aui-thread-viewport-footer bg-background flex flex-col gap-4 overflow-visible pb-4 md:pb-6",
-              !isEmpty &&
-                "sticky bottom-0 mt-auto rounded-t-(--composer-radius)",
+              "aui-thread-viewport-footer bg-background flex flex-col gap-3 overflow-visible",
+              !isEmpty && "sticky bottom-0 mt-auto pb-2",
             )}
           >
             <ThreadScrollToBottom />
@@ -183,7 +183,7 @@ const ThreadScrollToBottom: FC = () => {
       <TooltipIconButton
         tooltip="Scroll to bottom"
         variant="outline"
-        className="aui-thread-scroll-to-bottom dark:border-border dark:bg-background dark:hover:bg-accent absolute -top-12 z-10 self-center rounded-full p-4 disabled:invisible"
+        className="aui-thread-scroll-to-bottom absolute -top-11 z-10 size-8 self-center rounded-md border-zinc-700 bg-zinc-900 p-1.5 text-zinc-300 hover:bg-zinc-800 disabled:invisible"
       >
         <ArrowDownIcon />
       </TooltipIconButton>
@@ -191,39 +191,46 @@ const ThreadScrollToBottom: FC = () => {
   );
 };
 
+// fouine's voice, not the stock "How can I help you today?": what it can
+// answer, how it answers, then a few questions it answers well. Top-aligned
+// like a prompt — an empty thread is a normal state, not a hero.
 const ThreadWelcome: FC = () => {
   return (
-    <div className="aui-thread-welcome-root mb-6 flex flex-col items-center px-4 text-center">
-      <h1 className="aui-thread-welcome-message-inner fade-in slide-in-from-bottom-1 animate-in fill-mode-both text-2xl font-semibold duration-200">
-        How can I help you today?
-      </h1>
-    </div>
+    <p className="aui-thread-welcome-root mb-3 text-body text-zinc-200">
+      Ask about review history, costs, findings.
+    </p>
   );
 };
 
 const ThreadSuggestions: FC = () => {
   return (
-    <div className="aui-thread-welcome-suggestions flex w-full flex-wrap items-center justify-center gap-2 px-4">
-      <ThreadPrimitive.Suggestions>
-        {() => <ThreadSuggestionItem />}
-      </ThreadPrimitive.Suggestions>
+    <div className="aui-thread-welcome-suggestions space-y-2.5 pt-3">
+      <SectionLabel as="div">Try</SectionLabel>
+      <ul className="divide-y divide-zinc-800/70 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900/40">
+        <ThreadPrimitive.Suggestions>
+          {() => <ThreadSuggestionItem />}
+        </ThreadPrimitive.Suggestions>
+      </ul>
     </div>
   );
 };
 
 const ThreadSuggestionItem: FC = () => {
   return (
-    <div className="aui-thread-welcome-suggestion-display fade-in slide-in-from-bottom-2 animate-in fill-mode-both duration-200">
+    <li>
       <SuggestionPrimitive.Trigger send asChild>
-        <Button
-          variant="ghost"
-          className="aui-thread-welcome-suggestion text-foreground hover:bg-muted border-border/60 h-auto gap-1.5 rounded-full border px-3.5 py-1.5 text-sm font-normal whitespace-nowrap transition-colors"
+        <button
+          type="button"
+          className="group/suggestion flex w-full cursor-pointer items-center gap-3 px-gutter py-row text-left text-row text-zinc-300 transition-colors hover:bg-zinc-800/40 hover:text-zinc-100 focus-ring focus-visible:-outline-offset-2"
         >
-          <SuggestionPrimitive.Title className="aui-thread-welcome-suggestion-text-1" />
-          <SuggestionPrimitive.Description className="aui-thread-welcome-suggestion-text-2 empty:hidden" />
-        </Button>
+          <SuggestionPrimitive.Title className="min-w-0 flex-1 truncate" />
+          <CornerDownLeftIcon
+            aria-hidden
+            className="size-3.5 shrink-0 text-zinc-600 opacity-0 transition-opacity group-hover/suggestion:opacity-100 group-focus-visible/suggestion:opacity-100"
+          />
+        </button>
       </SuggestionPrimitive.Trigger>
-    </div>
+    </li>
   );
 };
 
@@ -235,15 +242,20 @@ const Composer: FC = () => {
           or the add-attachment button from the upstream registry. */}
       <div
         data-slot="aui_composer-shell"
-        className="border-border/60 focus-within:border-border dark:border-muted-foreground/15 dark:focus-within:border-muted-foreground/30 flex w-full flex-col gap-2 rounded-(--composer-radius) border bg-(--composer-bg) p-(--composer-padding) shadow-[0_4px_16px_-8px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.04)] transition-[border-color,box-shadow] focus-within:shadow-[0_6px_24px_-8px_rgba(0,0,0,0.12),0_1px_2px_rgba(0,0,0,0.05)] dark:shadow-none"
+        className="flex w-full flex-col gap-1 rounded-(--composer-radius) border border-zinc-700 bg-zinc-900 p-(--composer-padding) shadow-sm transition-colors focus-within:border-zinc-600"
       >
         <ComposerPrimitive.Input
-          placeholder="Send a message..."
-          className="aui-composer-input caret-primary placeholder:text-muted-foreground/80 max-h-32 min-h-10 w-full resize-none bg-transparent px-2.5 py-1 text-base outline-none"
+          placeholder="Which repo cost the most this week?"
+          className="aui-composer-input max-h-32 min-h-9 w-full resize-none bg-transparent px-1.5 py-1 text-body text-zinc-100 caret-ember-400 outline-none placeholder:text-zinc-500"
           rows={1}
           autoFocus
           enterKeyHint="send"
           aria-label="Message input"
+          // Escape leaves the composer so the page's shortcuts (`g i`, `?`…)
+          // work again; it autofocuses on /chat and would swallow them.
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && !e.nativeEvent.isComposing && !e.defaultPrevented) e.currentTarget.blur();
+          }}
         />
         <ComposerAction />
       </div>
@@ -253,8 +265,13 @@ const Composer: FC = () => {
 
 const ComposerAction: FC = () => {
   return (
-    <div className="aui-composer-action-wrapper relative flex items-center justify-end">
-      <div className="flex items-center gap-1.5">
+    <div className="aui-composer-action-wrapper relative flex items-center justify-between gap-3 ps-1.5">
+      <p className="hidden items-center gap-1.5 text-meta text-zinc-600 sm:flex">
+        <Kbd keys="enter" /> send
+        <span className="ms-1.5" />
+        <Kbd keys="shift+enter" /> new line
+      </p>
+      <div className="ms-auto flex items-center gap-1.5">
         <AuiIf condition={(s) => s.thread.capabilities.dictation}>
           <AuiIf condition={(s) => s.composer.dictation == null}>
             <ComposerPrimitive.Dictate asChild>
@@ -295,7 +312,7 @@ const ComposerAction: FC = () => {
               type="button"
               variant="default"
               size="icon"
-              className="aui-composer-send size-7 rounded-full"
+              className="aui-composer-send size-7 rounded-md"
               aria-label="Send message"
             >
               <ArrowUpIcon className="aui-composer-send-icon size-4.5" />
@@ -308,7 +325,7 @@ const ComposerAction: FC = () => {
               type="button"
               variant="default"
               size="icon"
-              className="aui-composer-cancel size-7 rounded-full"
+              className="aui-composer-cancel size-7 rounded-md"
               aria-label="Stop generating"
             >
               <SquareIcon className="aui-composer-cancel-icon size-3.5 fill-current" />
@@ -323,8 +340,10 @@ const ComposerAction: FC = () => {
 const MessageError: FC = () => {
   return (
     <MessagePrimitive.Error>
-      <ErrorPrimitive.Root className="aui-message-error-root border-destructive bg-destructive/10 text-destructive dark:bg-destructive/5 mt-2 rounded-md border p-3 text-sm dark:text-red-200">
-        <ErrorPrimitive.Message className="aui-message-error-message line-clamp-2" />
+      <ErrorPrimitive.Root className="aui-message-error-root mt-2 rounded-lg border border-dashed border-red-900/60 px-gutter py-3 text-row text-zinc-300">
+        <p className="text-zinc-200">The answer stopped.</p>
+        <ErrorPrimitive.Message className="aui-message-error-message mt-0.5 line-clamp-3 block font-mono text-label text-red-300/80" />
+        <p className="mt-0.5 text-label text-zinc-500">Check the chat model in Settings, then use Refresh under the answer.</p>
       </ErrorPrimitive.Root>
     </MessagePrimitive.Error>
   );
@@ -349,7 +368,7 @@ const AssistantMessage: FC = () => {
     >
       <div
         data-slot="aui_assistant-message-content"
-        className="text-foreground px-2 leading-relaxed wrap-break-word"
+        className="text-body leading-relaxed text-zinc-200 wrap-break-word"
       >
         <MessagePrimitive.GroupedParts
           groupBy={groupPartByType({
@@ -418,10 +437,12 @@ const AssistantMessage: FC = () => {
                 return (
                   <span
                     data-slot="aui_assistant-message-indicator"
-                    className="animate-pulse font-sans"
-                    aria-label="Assistant is working"
+                    role="status"
+                    aria-label="Working"
+                    className="inline-flex items-center gap-2 py-1 text-row text-zinc-500"
                   >
-                    {"●"}
+                    <span aria-hidden className="size-1.5 rounded-full bg-status-running pulse-running" />
+                    Working
                   </span>
                 );
               default:
@@ -434,7 +455,7 @@ const AssistantMessage: FC = () => {
 
       <div
         data-slot="aui_assistant-message-footer"
-        className={cn("ms-2 flex items-center", ACTION_BAR_HEIGHT)}
+        className={cn("flex items-center", ACTION_BAR_HEIGHT)}
       >
         <BranchPicker />
         <AssistantActionBar />
@@ -448,7 +469,7 @@ const AssistantActionBar: FC = () => {
     <ActionBarPrimitive.Root
       hideWhenRunning
       autohide="not-last"
-      className="aui-assistant-action-bar-root text-muted-foreground animate-in fade-in col-start-3 row-start-2 -ms-1 flex gap-1 duration-200"
+      className="aui-assistant-action-bar-root animate-in fade-in col-start-3 row-start-2 -ms-1 flex gap-1 text-zinc-500 duration-200"
     >
       <ActionBarPrimitive.Copy asChild>
         <TooltipIconButton tooltip="Copy">
@@ -508,11 +529,11 @@ const UserMessage: FC = () => {
   return (
     <MessagePrimitive.Root
       data-slot="aui_user-message-root"
-      className="fade-in slide-in-from-bottom-1 animate-in grid auto-rows-auto grid-cols-[minmax(72px,1fr)_auto] content-start gap-y-2 px-2 duration-150 [contain-intrinsic-size:auto_200px] [content-visibility:auto] [&:where(>*)]:col-start-2"
+      className="fade-in slide-in-from-bottom-1 animate-in grid auto-rows-auto grid-cols-[minmax(72px,1fr)_auto] content-start gap-y-2 duration-150 [contain-intrinsic-size:auto_200px] [content-visibility:auto] [&:where(>*)]:col-start-2"
       data-role="user"
     >
       <div className="aui-user-message-content-wrapper relative col-start-2 min-w-0">
-        <div className="aui-user-message-content peer bg-muted text-foreground rounded-xl px-4 py-2 wrap-break-word empty:hidden">
+        <div className="aui-user-message-content peer rounded-lg bg-zinc-800/70 px-3.5 py-2 text-body text-zinc-100 wrap-break-word empty:hidden">
           <MessagePrimitive.Parts
             components={{ File: UserFilePart, Image: UserImagePart }}
           />
@@ -550,11 +571,11 @@ const EditComposer: FC = () => {
   return (
     <MessagePrimitive.Root
       data-slot="aui_edit-composer-wrapper"
-      className="flex flex-col px-2 [contain-intrinsic-size:auto_200px] [content-visibility:auto]"
+      className="flex flex-col [contain-intrinsic-size:auto_200px] [content-visibility:auto]"
     >
-      <ComposerPrimitive.Root className="aui-edit-composer-root border-border/60 dark:border-muted-foreground/15 ms-auto flex w-full max-w-[85%] flex-col rounded-(--composer-radius) border bg-(--composer-bg) shadow-[0_4px_16px_-8px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-none">
+      <ComposerPrimitive.Root className="aui-edit-composer-root ms-auto flex w-full max-w-[85%] flex-col rounded-(--composer-radius) border border-zinc-700 bg-zinc-900 shadow-sm">
         <ComposerPrimitive.Input
-          className="aui-edit-composer-input text-foreground min-h-14 w-full resize-none bg-transparent px-4 pt-3 pb-1 text-base outline-none"
+          className="aui-edit-composer-input min-h-14 w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-body text-zinc-100 outline-none"
           autoFocus
         />
         <div className="aui-edit-composer-footer mx-2.5 mb-2.5 flex items-center gap-1.5 self-end">
@@ -562,14 +583,14 @@ const EditComposer: FC = () => {
             <Button
               variant="ghost"
               size="sm"
-              className="h-8 rounded-full px-3.5"
+              className="h-8 px-3"
             >
               Cancel
             </Button>
           </ComposerPrimitive.Cancel>
           <ComposerPrimitive.Send asChild>
-            <Button size="sm" className="h-8 rounded-full px-3.5">
-              Update
+            <Button size="sm" className="h-8 px-3">
+              Send
             </Button>
           </ComposerPrimitive.Send>
         </div>
