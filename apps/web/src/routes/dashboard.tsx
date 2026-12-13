@@ -127,6 +127,7 @@ function InboxBody({ data }: { data: InboxResponse }) {
       )}
 
       {needsYou.length > 0 && (
+        <div id="needs-you" className="scroll-mt-6">
         <Panel label="Needs you" count={needsYou.length} tone="alarm">
           <RunList<NeedsYouRow>
             runs={needsYou}
@@ -136,6 +137,7 @@ function InboxBody({ data }: { data: InboxResponse }) {
             actionFor={retryAction}
           />
         </Panel>
+        </div>
       )}
 
       <Panel

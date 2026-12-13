@@ -86,9 +86,17 @@ export function StatusSentence({ inbox, lastRunAt }: { inbox: InboxResponse; las
     );
   if (needs > 0)
     now.push(
-      <Fragment to="/runs" search={{ status: "failed" }} tone="alarm">
+      // Needs you holds failed and stuck runs; no Runs filter matches both,
+      // so this jumps to the section below rather than to /runs?status=failed.
+      <a
+        href="#needs-you"
+        className={cn(
+          "rounded-sm font-medium tabular-nums underline-offset-[5px] transition-colors hover:underline focus-ring",
+          TONE.alarm,
+        )}
+      >
         {needs} need{needs === 1 ? "s" : ""} you
-      </Fragment>,
+      </a>,
     );
 
   const calm = now.length === 0;
